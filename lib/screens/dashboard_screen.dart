@@ -28,6 +28,34 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String catalogSection = 'Categorías';
   bool get admin => widget.role == AdminRole.admin;
 
+  void _showCurrentAccount() {
+    final email =
+        widget.client.auth.currentUser?.email ?? 'Correo no disponible';
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Cuenta actual'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Correo'),
+            SelectableText(email),
+            const SizedBox(height: 14),
+            const Text('Rol'),
+            Text(admin ? 'Administrador' : 'Revisor de lugares'),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cerrar'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -59,6 +87,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
             : null,
         actions: [
           IconButton(
+            tooltip: 'Ver cuenta actual',
+            onPressed: _showCurrentAccount,
+            icon: const Icon(Icons.account_circle_outlined),
+          ),
+          IconButton(
             tooltip: 'Cerrar sesión',
             onPressed: widget.onSignOut,
             icon: const Icon(Icons.logout_rounded),
@@ -73,7 +106,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
             child: Text(
               tab == 1
-                  ? 'SOLICITUDES · Datos reales · Solo lectura'
+                  ? 'SOLICITUDES · Datos reales · Asignación disponible'
                   : 'PROTOTIPO · Datos y acciones de ejemplo',
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
             ),
@@ -108,7 +141,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _page() {
     if (tab == 0) return _home();
-    if (tab == 1) return ReviewRequestsScreen(repository: _reviewRepository);
+    if (tab == 1) {
+      return ReviewRequestsScreen(
+        repository: _reviewRepository,
+        role: widget.role,
+      );
+    }
     if (tab == 2) return _places();
     if (section == 'Usuarios' && admin) return _users();
     if (section == 'Catálogo') return _catalog();
@@ -168,7 +206,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         children: [
           ListTile(
             contentPadding: EdgeInsets.zero,
-            title: Text('Parque Berlín'),
+            title: Text('Solicitud de ejemplo'),
             subtitle: Text('Nueva solicitud · Pendiente'),
           ),
           Divider(),
@@ -202,7 +240,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   ]);
 
   static const places = [
-    ('Parque Berlín', 'Naturaleza', 'Publicado'),
+    ('Lugar de ejemplo', 'Naturaleza', 'Publicado'),
     ('Museo Nacional', 'Cultura e historia', 'Publicado'),
     ('Jardín del Lago', 'Parques y atracciones', 'Despublicado'),
   ];
