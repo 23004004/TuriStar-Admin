@@ -18,10 +18,12 @@ class AdminAuthRepository {
     if (user == null) return null;
     final profiles = await client
         .from('perfiles')
-        .select('id_rol')
+        .select('id_rol,desactivado_en')
         .eq('id', user.id)
         .limit(1);
-    if (profiles.isEmpty) return null;
+    if (profiles.isEmpty || profiles.first['desactivado_en'] != null) {
+      return null;
+    }
     final roles = await client
         .from('roles')
         .select('nombre')

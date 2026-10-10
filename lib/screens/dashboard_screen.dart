@@ -1,21 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:turistar_admin/data/admin_auth_repository.dart';
+import 'package:turistar_admin/data/admin_users_repository.dart';
+import 'package:turistar_admin/data/dashboard_repository.dart';
 import 'package:turistar_admin/data/review_proposals_repository.dart';
+import 'package:turistar_admin/screens/admin_users_screen.dart';
 import 'package:turistar_admin/screens/review_requests_screen.dart';
 
-/// Shared dashboard; Solicitudes reads live data and other tabs use examples.
+/// Shared dashboard with live home, requests and administrator users.
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({
     super.key,
     required this.role,
     required this.client,
     required this.onSignOut,
+    this.dashboardRepository,
   });
 
   final AdminRole role;
   final SupabaseClient client;
   final Future<void> Function() onSignOut;
+  final DashboardDataRepository? dashboardRepository;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -23,8 +28,14 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   late final ReviewProposalsRepository _reviewRepository;
+  late final AdminUsersRepository _usersRepository;
+  late final DashboardDataRepository _dashboardRepository;
+  DashboardSnapshot? _snapshot;
+  String? _dashboardError;
+  int _dashboardRevision = 0;
   int tab = 0;
   String? section;
+  String? _requestStatus;
   String catalogSection = 'Categorías';
   bool get admin => widget.role == AdminRole.admin;
 
@@ -60,13 +71,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void initState() {
     super.initState();
     _reviewRepository = ReviewProposalsRepository(widget.client);
+    _usersRepository = SupabaseAdminUsersRepository(widget.client);
+    _dashboardRepository =
+        widget.dashboardRepository ??
+        SupabaseDashboardRepository(widget.client);
+    _loadDashboard();
+  }
+
+  Future<void> _loadDashboard() async {
+    final revision = ++_dashboardRevision;
+    setState(() => _dashboardError = null);
+    try {
+      final result = await _dashboardRepository.load();
+      if (!mounted || revision != _dashboardRevision) return;
+      setState(() => _snapshot = result);
+    } catch (_) {
+      if (!mounted || revision != _dashboardRevision) return;
+      setState(() => _dashboardError = 'No se pudo cargar el resumen.');
+    }
   }
 
   void open(int index, [String? nextSection]) {
     if (!admin && nextSection == 'Usuarios') return;
+    if (index == 0 && tab != 0) _loadDashboard();
     setState(() {
       tab = index;
-      section = nextSection;
+      section = index == 3 ? nextSection : null;
+      _requestStatus = index == 1 ? nextSection : null;
     });
   }
 
@@ -100,17 +131,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
       body: Column(
         children: [
-          Container(
-            width: double.infinity,
-            color: const Color(0xFFFFF1D8),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-            child: Text(
-              tab == 1
-                  ? 'SOLICITUDES · Datos reales · Asignación disponible'
-                  : 'PROTOTIPO · Datos y acciones de ejemplo',
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+          if (tab != 0 && tab != 1)
+            Container(
+              width: double.infinity,
+              color: const Color(0xFFFFF1D8),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+              child: Text(
+                section == 'Usuarios' && admin
+                    ? 'USUARIOS · Perfiles y roles reales'
+                    : 'PROTOTIPO · Datos y acciones de ejemplo',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
-          ),
           Expanded(child: _page()),
         ],
       ),
@@ -143,101 +178,171 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (tab == 0) return _home();
     if (tab == 1) {
       return ReviewRequestsScreen(
+        key: ValueKey(_requestStatus),
         repository: _reviewRepository,
         role: widget.role,
+        initialStatus: _requestStatus,
       );
     }
     if (tab == 2) return _places();
-    if (section == 'Usuarios' && admin) return _users();
+    if (section == 'Usuarios' && admin) {
+      return AdminUsersScreen(repository: _usersRepository);
+    }
     if (section == 'Catálogo') return _catalog();
     if (section == 'Configuración') return _settings();
     return _more();
   }
 
-  Widget _home() => _body([
-    _intro(
-      'Panel de control',
-      'Resumen compartido para administradores y revisores.',
-    ),
-    Row(
-      children: [
-        Expanded(
-          child: _card(
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _home() {
+    final snapshot = _snapshot;
+    return RefreshIndicator(
+      onRefresh: _loadDashboard,
+      child: _body([
+        _intro(
+          'Panel de control',
+          'Estado de propuestas y lugares turísticos.',
+        ),
+        if (_dashboardError != null)
+          _card(
+            Row(
               children: [
-                const Text('Pendientes'),
-                Text('8', style: Theme.of(context).textTheme.headlineMedium),
+                Expanded(child: Text(_dashboardError!)),
+                TextButton(
+                  onPressed: _loadDashboard,
+                  child: const Text('Reintentar'),
+                ),
               ],
             ),
           ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _card(
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        if (snapshot == null && _dashboardError == null)
+          const Center(child: CircularProgressIndicator()),
+        if (snapshot != null) ...[
+          Row(
+            children: [
+              Expanded(
+                child: _summaryCard(
+                  onTap: () => open(1, 'pendiente_revision'),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Pendientes'),
+                      Text(
+                        '${snapshot.pending}',
+                        style: Theme.of(context).textTheme.headlineMedium,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _summaryCard(
+                  onTap: () => open(1, 'en_revision'),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('En revisión'),
+                      Text(
+                        '${snapshot.inReview}',
+                        style: Theme.of(context).textTheme.headlineMedium,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          _summaryCard(
+            onTap: () => open(1, 'cambios_solicitados'),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('En revisión'),
-                Text('3', style: Theme.of(context).textTheme.headlineMedium),
+                const Expanded(child: Text('Esperando correcciones')),
+                Text(
+                  '${snapshot.awaitingChanges}',
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
               ],
             ),
           ),
+          const SizedBox(height: 10),
+          _card(
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('Lugares publicados'),
+                Text(
+                  '${snapshot.publishedPlaces}',
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 23),
+          _heading('Solicitudes recientes'),
+          _card(
+            Column(
+              children: [
+                if (snapshot.recent.isEmpty)
+                  const Text('Todavía no hay solicitudes de lugares.'),
+                for (
+                  var index = 0;
+                  index < snapshot.recent.length;
+                  index++
+                ) ...[
+                  if (index > 0) const Divider(),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(snapshot.recent[index].name),
+                    subtitle: Text(_statusLabel(snapshot.recent[index].status)),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => open(1, snapshot.recent[index].status),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 23),
+        _heading('Accesos rápidos'),
+        _card(
+          Column(
+            children: [
+              _menu('Solicitudes', Icons.fact_check_outlined, () => open(1)),
+              _menu('Lugares', Icons.place_outlined, () => open(2)),
+              if (admin)
+                _menu(
+                  'Usuarios',
+                  Icons.people_outline,
+                  () => open(3, 'Usuarios'),
+                ),
+              _menu(
+                'Catálogo',
+                Icons.category_outlined,
+                () => open(3, 'Catálogo'),
+              ),
+            ],
+          ),
         ),
-      ],
-    ),
-    const SizedBox(height: 10),
-    _card(
-      const Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text('Lugares publicados'),
-          Text(
-            '24',
-            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
-          ),
-        ],
-      ),
-    ),
-    const SizedBox(height: 23),
-    _heading('Actividad reciente'),
-    _card(
-      const Column(
-        children: [
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text('Solicitud de ejemplo'),
-            subtitle: Text('Nueva solicitud · Pendiente'),
-          ),
-          Divider(),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text('Museo de la Memoria'),
-            subtitle: Text('Tomada en revisión'),
-          ),
-          Divider(),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text('Mirador del Norte'),
-            subtitle: Text('Cambios solicitados'),
-          ),
-        ],
-      ),
-    ),
-    const SizedBox(height: 23),
-    _heading('Accesos rápidos'),
-    _card(
-      Column(
-        children: [
-          _menu('Solicitudes', Icons.fact_check_outlined, () => open(1)),
-          _menu('Lugares', Icons.place_outlined, () => open(2)),
-          if (admin)
-            _menu('Usuarios', Icons.people_outline, () => open(3, 'Usuarios')),
-          _menu('Catálogo', Icons.category_outlined, () => open(3, 'Catálogo')),
-        ],
-      ),
-    ),
-  ]);
+      ]),
+    );
+  }
+
+  String _statusLabel(String status) => switch (status) {
+    'pendiente_revision' => 'Pendiente',
+    'en_revision' => 'En revisión',
+    'cambios_solicitados' => 'Cambios solicitados',
+    'rechazada' => 'Rechazada',
+    'aprobada_publicada' => 'Aprobada y publicada',
+    _ => 'Estado desconocido',
+  };
 
   static const places = [
     ('Lugar de ejemplo', 'Naturaleza', 'Publicado'),
@@ -303,53 +408,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
             () => open(3, 'Configuración'),
           ),
         ],
-      ),
-    ),
-  ]);
-
-  static const users = [
-    ('Lucía Herrera', 'lucia@example.com', 'Administrador'),
-    ('Daniel Soto', 'daniel@example.com', 'Revisor de lugares'),
-    ('María López', 'maria@example.com', 'Proponente de lugares'),
-    ('Carlos Méndez', 'carlos@example.com', 'Cuenta normal'),
-  ];
-
-  Widget _users() => _body([
-    _intro('Usuarios', 'Perfiles y roles de ejemplo.'),
-    ...users.map(
-      (u) => Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Card(
-          child: ListTile(
-            title: Text(
-              u.$1,
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            subtitle: Text('${u.$2}\n${u.$3}'),
-            isThreeLine: true,
-            trailing: const Icon(Icons.chevron_right_rounded),
-            onTap: () => _detail('Usuario', u.$1, [
-              _pair('Correo', u.$2),
-              _pair('Rol', u.$3),
-              _pair('Estado', 'Activa'),
-              const SizedBox(height: 16),
-              _heading('Permisos'),
-              const Text(
-                'Cada cuenta tiene un solo rol. El cambio reemplazaría el rol anterior.',
-              ),
-              const SizedBox(height: 12),
-              if (admin)
-                OutlinedButton(
-                  onPressed: () => _action('Cambiar rol'),
-                  child: const Text('Cambiar rol'),
-                )
-              else
-                const Text(
-                  'Vista de consulta. Solo el administrador asigna roles.',
-                ),
-            ]),
-          ),
-        ),
       ),
     ),
   ]);
@@ -469,6 +527,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   ]);
 
   Widget _body(List<Widget> children) => ListView(
+    physics: const AlwaysScrollableScrollPhysics(),
     padding: const EdgeInsets.fromLTRB(16, 20, 16, 32),
     children: children,
   );
@@ -492,6 +551,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _card(Widget child) => Card(
     child: Padding(padding: const EdgeInsets.all(16), child: child),
+  );
+
+  Widget _summaryCard(Widget child, {required VoidCallback onTap}) => Card(
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: onTap,
+      child: Padding(padding: const EdgeInsets.all(16), child: child),
+    ),
   );
 
   Widget _menu(String title, IconData icon, VoidCallback action) => ListTile(

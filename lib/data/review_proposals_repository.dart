@@ -25,7 +25,10 @@ class ReviewProposalSummary {
   final String? previousReviewerId;
 
   String? get responsibleId =>
-      status == 'aprobada_publicada' ? previousReviewerId : assignedTo;
+      assignedTo ??
+      (status == 'aprobada_publicada' || status == 'cambios_solicitados'
+          ? previousReviewerId
+          : null);
 }
 
 class ReviewStaffMember {
@@ -52,12 +55,14 @@ class ReviewHistoryEntry {
     required this.status,
     required this.createdAt,
     this.reason,
+    this.actorId,
     this.reviewerId,
     this.previousReviewerId,
   });
   final String status;
   final DateTime createdAt;
   final String? reason;
+  final String? actorId;
   final String? reviewerId;
   final String? previousReviewerId;
 }
@@ -97,24 +102,11 @@ class ReviewProposalsRepository {
   String? get currentUserId => client.auth.currentUser?.id;
 
   Future<List<ReviewStaffMember>> reviewers() async {
-    final roleRows = await client.from('roles').select('id,nombre').inFilter(
-      'nombre',
-      ['revisor_lugares', 'admin'],
-    );
-    final roleNames = {
-      for (final row in roleRows) row['id'] as int: row['nombre'] as String,
-    };
-    final roleIds = [for (final row in roleRows) row['id'] as int];
-    if (roleIds.isEmpty) return [];
-    final profiles = await client
-        .from('perfiles')
-        .select('id,nombre_completo,email,id_rol')
-        .inFilter('id_rol', roleIds)
-        .order('nombre_completo');
+    final profiles = await client.rpc('listar_personal_revision_lugares');
     final activeRows = await client
         .from('propuestas_lugares')
         .select('asignado_a')
-        .eq('estado', 'en_revision');
+        .not('asignado_a', 'is', null);
     final counts = <String, int>{};
     for (final row in activeRows) {
       final id = row['asignado_a'] as String?;
@@ -124,13 +116,8 @@ class ReviewProposalsRepository {
       for (final row in profiles)
         ReviewStaffMember(
           id: row['id'] as String,
-          name:
-              ((row['nombre_completo'] as String?)?.trim().isNotEmpty ?? false)
-              ? row['nombre_completo'] as String
-              : row['email'] as String? ?? 'Cuenta sin nombre',
-          role: roleNames[row['id_rol']] == 'admin'
-              ? 'Administrador'
-              : 'Revisor',
+          name: row['nombre'] as String,
+          role: row['rol'] == 'admin' ? 'Administrador' : 'Revisor',
           active: counts[row['id']] ?? 0,
         ),
     ];
@@ -140,6 +127,13 @@ class ReviewProposalsRepository {
     await client.rpc(
       'asignar_propuesta_lugar',
       params: {'p_propuesta_id': proposalId, 'p_revisor_id': reviewerId},
+    );
+  }
+
+  Future<void> unassign(String proposalId) async {
+    await client.rpc(
+      'desasignar_propuesta_lugar',
+      params: {'p_propuesta_id': proposalId},
     );
   }
 
@@ -170,15 +164,32 @@ class ReviewProposalsRepository {
           'id,nombre,estado,creado_en,id_categoria,autor_id,asignado_a,ultimo_revisor_id',
         );
     if (status == null) {
-      query = query.neq('estado', 'aprobada_publicada');
+      query = query.inFilter('estado', [
+        'pendiente_revision',
+        'en_revision',
+        'cambios_solicitados',
+      ]);
     } else {
       query = query.eq('estado', status);
     }
-    final responsibleColumn = status == 'aprobada_publicada'
+    final responsibleColumn =
+        status == 'aprobada_publicada' || status == 'cambios_solicitados'
         ? 'ultimo_revisor_id'
         : 'asignado_a';
-    if (assignedTo != null) query = query.eq(responsibleColumn, assignedTo);
-    if (unassigned) query = query.isFilter(responsibleColumn, null);
+    if (status == null && assignedTo != null) {
+      query = query.or(
+        'asignado_a.eq.$assignedTo,and(estado.eq.cambios_solicitados,ultimo_revisor_id.eq.$assignedTo)',
+      );
+    } else if (assignedTo != null) {
+      query = query.eq(responsibleColumn, assignedTo);
+    }
+    if (status == null && unassigned) {
+      query = query.or(
+        'and(estado.neq.cambios_solicitados,asignado_a.is.null),and(estado.eq.cambios_solicitados,ultimo_revisor_id.is.null)',
+      );
+    } else if (unassigned) {
+      query = query.isFilter(responsibleColumn, null);
+    }
     final rows = await query
         .order('creado_en', ascending: false)
         .range(offset, offset + pageSize - 1);
@@ -260,7 +271,7 @@ class ReviewProposalsRepository {
         .order('orden');
     final historyRows = await client
         .from('propuestas_historial')
-        .select('estado_nuevo,motivo,creado_en')
+        .select('estado_nuevo,motivo,actor_id,creado_en')
         .eq('propuesta_id', id)
         .order('creado_en');
     final assignmentRows = await client
@@ -274,6 +285,7 @@ class ReviewProposalsRepository {
           status: event['estado_nuevo'] as String,
           createdAt: DateTime.parse(event['creado_en'] as String),
           reason: event['motivo'] as String?,
+          actorId: event['actor_id'] as String?,
         ),
       for (final event in assignmentRows)
         ReviewHistoryEntry(

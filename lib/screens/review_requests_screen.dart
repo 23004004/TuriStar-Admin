@@ -12,10 +12,12 @@ class ReviewRequestsScreen extends StatefulWidget {
     super.key,
     required this.repository,
     required this.role,
+    this.initialStatus,
   });
 
   final ReviewProposalsRepository repository;
   final AdminRole role;
+  final String? initialStatus;
 
   @override
   State<ReviewRequestsScreen> createState() => _ReviewRequestsScreenState();
@@ -44,8 +46,17 @@ class _ReviewRequestsScreenState extends State<ReviewRequestsScreen> {
   @override
   void initState() {
     super.initState();
+    final requestedStatus = widget.initialStatus;
+    if (requestedStatus != null) {
+      for (final entry in filters.entries) {
+        if (entry.value == requestedStatus) {
+          _filter = entry.key;
+          break;
+        }
+      }
+    }
     _load(reset: true);
-    if (widget.role == AdminRole.admin) _loadReviewers();
+    _loadReviewers();
   }
 
   Future<void> _loadReviewers() async {
@@ -59,26 +70,69 @@ class _ReviewRequestsScreenState extends State<ReviewRequestsScreen> {
 
   String _responsibleLabel(ReviewProposalSummary proposal) {
     final published = proposal.status == 'aprobada_publicada';
+    final waiting = proposal.status == 'cambios_solicitados';
+    final rejected = proposal.status == 'rechazada';
     final id = proposal.responsibleId;
     if (id == null) {
-      return published ? 'Sin aprobador registrado' : 'Sin asignar';
+      return published
+          ? 'Sin aprobador registrado'
+          : waiting
+          ? 'Sin revisor preferente'
+          : 'Sin asignar';
     }
     if (id == widget.repository.currentUserId) {
-      return published ? 'Aprobada por mí' : 'Asignada a mí';
+      if (published) {
+        return proposal.assignedTo == null
+            ? 'Aprobada por mí'
+            : 'Aprobada por mí · Asignada a mí';
+      }
+      if (waiting) {
+        return proposal.assignedTo == null
+            ? 'Revisor preferente: yo'
+            : 'Asignada a mí · Esperando correcciones';
+      }
+      if (rejected) {
+        return 'Rechazada por mí · Asignada a mí';
+      }
+      return 'Asignada a mí';
     }
     for (final reviewer in _reviewers) {
       if (reviewer.id == id) {
-        return published
-            ? 'Aprobada por ${reviewer.name}'
-            : 'Asignada a ${reviewer.name}';
+        if (published) {
+          return proposal.assignedTo == null
+              ? 'Aprobada por ${reviewer.name}'
+              : 'Aprobada por ${reviewer.name} · Asignada a ${reviewer.name}';
+        }
+        if (waiting) {
+          return proposal.assignedTo == null
+              ? 'Revisor preferente: ${reviewer.name}'
+              : 'Asignada a ${reviewer.name} · Esperando correcciones';
+        }
+        if (rejected) {
+          return 'Rechazada por ${reviewer.name} · Asignada a ${reviewer.name}';
+        }
+        return 'Asignada a ${reviewer.name}';
       }
     }
-    return published ? 'Aprobada por otro revisor' : 'Asignada a otro revisor';
+    if (published) {
+      return proposal.assignedTo == null
+          ? 'Aprobada por otro revisor'
+          : 'Aprobada por otro revisor · Asignada a otro revisor';
+    }
+    if (waiting) {
+      return proposal.assignedTo == null
+          ? 'Revisor preferente: otro revisor'
+          : 'Asignada a otro revisor · Esperando correcciones';
+    }
+    if (rejected) {
+      return 'Rechazada por otro revisor · Asignada a otro revisor';
+    }
+    return 'Asignada a otro revisor';
   }
 
   void _refresh() {
     _load(reset: true);
-    if (widget.role == AdminRole.admin) _loadReviewers();
+    _loadReviewers();
   }
 
   Future<void> _load({required bool reset}) async {
@@ -125,7 +179,7 @@ class _ReviewRequestsScreenState extends State<ReviewRequestsScreen> {
   Widget build(BuildContext context) => RefreshIndicator(
     onRefresh: () async {
       await _load(reset: true);
-      if (widget.role == AdminRole.admin) await _loadReviewers();
+      await _loadReviewers();
     },
     child: ListView(
       physics: const AlwaysScrollableScrollPhysics(),
@@ -137,7 +191,7 @@ class _ReviewRequestsScreenState extends State<ReviewRequestsScreen> {
         ),
         const SizedBox(height: 6),
         const Text(
-          'Aquí aparecen las solicitudes sin publicar. Consulta las aprobadas en Publicadas. Cada cuenta puede llevar hasta tres revisiones activas.',
+          'Aquí aparecen las solicitudes pendientes, en revisión o esperando correcciones. Consulta las rechazadas en Rechazada y las aprobadas en Publicadas. Cada cuenta puede tener hasta tres revisiones asignadas.',
         ),
         const SizedBox(height: 18),
         SingleChildScrollView(
@@ -312,7 +366,7 @@ class _ReviewProposalDetailScreenState
   void initState() {
     super.initState();
     _reload();
-    if (widget.role == AdminRole.admin) _loadReviewers();
+    _loadReviewers();
   }
 
   void _reload() {
@@ -341,19 +395,85 @@ class _ReviewProposalDetailScreenState
     if (proposal.status == 'aprobada_publicada') {
       return id == null
           ? 'Sin aprobador registrado'
-          : 'Aprobada por ${_reviewerName(id)}';
+          : proposal.assignedTo == null
+          ? 'Aprobada por ${_reviewerName(id)}'
+          : 'Aprobada por ${_reviewerName(id)}. Asignada a ${_reviewerName(proposal.assignedTo!)}.';
+    }
+    if (proposal.status == 'cambios_solicitados') {
+      return id == null
+          ? 'Sin revisor preferente'
+          : proposal.assignedTo == null
+          ? 'Revisor preferente: ${_reviewerName(id)}. No ocupa cupo mientras espera cambios.'
+          : 'Asignada a ${_reviewerName(proposal.assignedTo!)}. Esperando correcciones.';
+    }
+    if (proposal.status == 'rechazada' && proposal.assignedTo != null) {
+      return 'Rechazada por ${_reviewerName(proposal.assignedTo!)}. Asignada a ${_reviewerName(proposal.assignedTo!)}.';
     }
     if (id == null) return 'Sin responsable';
     return 'Asignada a ${_reviewerName(id)}';
   }
 
   String _historyLabel(ReviewHistoryEntry event) {
+    if (event.status == 'correcciones_enviadas') {
+      return 'Cambios realizados por el solicitante';
+    }
+    if (event.status == 'rechazada' && event.actorId != null) {
+      return 'Rechazada por ${_reviewerName(event.actorId!)}';
+    }
     if (event.status != 'asignacion') return statusLabel(event.status);
     if (event.reviewerId == null) return 'Revisión liberada';
     if (event.previousReviewerId != null) {
       return 'Reasignada a ${_reviewerName(event.reviewerId!)}';
     }
     return 'Asignada a ${_reviewerName(event.reviewerId!)}';
+  }
+
+  Future<void> _unassign(ReviewProposalDetail detail) async {
+    if (_assigning ||
+        _deciding ||
+        widget.role != AdminRole.admin ||
+        detail.summary.assignedTo == null) {
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Desasignar revisión'),
+        content: Text(
+          '¿Quitar a ${_reviewerName(detail.summary.assignedTo!)} de «${detail.summary.name}»?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Desasignar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _assigning = true);
+    try {
+      await widget.repository.unassign(widget.id);
+      if (!mounted) return;
+      setState(_reload);
+      _loadReviewers();
+      widget.onUpdated();
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Revisión desasignada.')));
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is PostgrestException
+          ? error.message
+          : 'No se pudo desasignar la revisión.';
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (mounted) setState(() => _assigning = false);
+    }
   }
 
   Future<void> _assign(ReviewProposalDetail detail) async {
@@ -378,7 +498,7 @@ class _ReviewProposalDetailScreenState
                         ? null
                         : () => Navigator.pop(context, reviewer.id),
                     child: Text(
-                      '${reviewer.name} · ${reviewer.role} · ${reviewer.active}/3 activas',
+                      '${reviewer.name} · ${reviewer.role} · ${reviewer.active}/3 asignadas',
                     ),
                   ),
             ],
@@ -578,7 +698,8 @@ class _ReviewProposalDetailScreenState
       Text(_responsibleLabel(detail.summary)),
       if (detail.summary.status == 'pendiente_revision' ||
           (widget.role == AdminRole.admin &&
-              detail.summary.status == 'en_revision')) ...[
+              (detail.summary.status == 'en_revision' ||
+                  detail.summary.status == 'cambios_solicitados'))) ...[
         const SizedBox(height: 12),
         FilledButton.icon(
           onPressed:
@@ -597,6 +718,14 @@ class _ReviewProposalDetailScreenState
                 ? 'Asignar o reasignar'
                 : 'Reclamar revisión',
           ),
+        ),
+      ],
+      if (widget.role == AdminRole.admin &&
+          detail.summary.assignedTo != null) ...[
+        const SizedBox(height: 8),
+        OutlinedButton(
+          onPressed: _assigning || _deciding ? null : () => _unassign(detail),
+          child: const Text('Desasignar revisión'),
         ),
       ],
       const SizedBox(height: 16),
