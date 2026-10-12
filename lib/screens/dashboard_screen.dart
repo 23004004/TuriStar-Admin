@@ -2,9 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:turistar_admin/data/admin_auth_repository.dart';
 import 'package:turistar_admin/data/admin_users_repository.dart';
+import 'package:turistar_admin/data/catalog_repository.dart';
 import 'package:turistar_admin/data/dashboard_repository.dart';
+import 'package:turistar_admin/data/places_repository.dart';
 import 'package:turistar_admin/data/review_proposals_repository.dart';
 import 'package:turistar_admin/screens/admin_users_screen.dart';
+import 'package:turistar_admin/screens/catalog_screen.dart';
+import 'package:turistar_admin/screens/places_screen.dart';
 import 'package:turistar_admin/screens/review_requests_screen.dart';
 
 /// Shared dashboard with live home, requests and administrator users.
@@ -15,12 +19,16 @@ class DashboardScreen extends StatefulWidget {
     required this.client,
     required this.onSignOut,
     this.dashboardRepository,
+    this.placesRepository,
+    this.catalogRepository,
   });
 
   final AdminRole role;
   final SupabaseClient client;
   final Future<void> Function() onSignOut;
   final DashboardDataRepository? dashboardRepository;
+  final PlacesRepository? placesRepository;
+  final CatalogRepository? catalogRepository;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -30,13 +38,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   late final ReviewProposalsRepository _reviewRepository;
   late final AdminUsersRepository _usersRepository;
   late final DashboardDataRepository _dashboardRepository;
+  late final PlacesRepository _placesRepository;
+  late final CatalogRepository _catalogRepository;
   DashboardSnapshot? _snapshot;
   String? _dashboardError;
   int _dashboardRevision = 0;
   int tab = 0;
   String? section;
   String? _requestStatus;
-  String catalogSection = 'Categorías';
   bool get admin => widget.role == AdminRole.admin;
 
   void _showCurrentAccount() {
@@ -75,6 +84,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _dashboardRepository =
         widget.dashboardRepository ??
         SupabaseDashboardRepository(widget.client);
+    _placesRepository =
+        widget.placesRepository ?? SupabasePlacesRepository(widget.client);
+    _catalogRepository =
+        widget.catalogRepository ?? SupabaseCatalogRepository(widget.client);
     _loadDashboard();
   }
 
@@ -131,19 +144,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
       body: Column(
         children: [
-          if (tab != 0 && tab != 1)
+          if (tab == 3 && section != 'Usuarios' && section != 'Catálogo')
             Container(
               width: double.infinity,
               color: const Color(0xFFFFF1D8),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-              child: Text(
-                section == 'Usuarios' && admin
-                    ? 'USUARIOS · Perfiles y roles reales'
-                    : 'PROTOTIPO · Datos y acciones de ejemplo',
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
+              child: const Text(
+                'PROTOTIPO · Datos y acciones de ejemplo',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
               ),
             ),
           Expanded(child: _page()),
@@ -184,11 +192,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
         initialStatus: _requestStatus,
       );
     }
-    if (tab == 2) return _places();
+    if (tab == 2) {
+      return PlacesScreen(repository: _placesRepository, role: widget.role);
+    }
     if (section == 'Usuarios' && admin) {
       return AdminUsersScreen(repository: _usersRepository);
     }
-    if (section == 'Catálogo') return _catalog();
+    if (section == 'Catálogo') {
+      return CatalogScreen(repository: _catalogRepository, role: widget.role);
+    }
     if (section == 'Configuración') return _settings();
     return _more();
   }
@@ -344,53 +356,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _ => 'Estado desconocido',
   };
 
-  static const places = [
-    ('Lugar de ejemplo', 'Naturaleza', 'Publicado'),
-    ('Museo Nacional', 'Cultura e historia', 'Publicado'),
-    ('Jardín del Lago', 'Parques y atracciones', 'Despublicado'),
-  ];
-
-  Widget _places() => _body([
-    _intro('Lugares', 'Consulta lugares publicados y despublicados.'),
-    ...places.map(
-      (p) => Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Card(
-          child: ListTile(
-            title: Text(
-              p.$1,
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            subtitle: Text('${p.$2} · ${p.$3}'),
-            trailing: const Icon(Icons.chevron_right_rounded),
-            onTap: () => _detail('Lugar', p.$1, [
-              _pair('Categoría', p.$2),
-              _pair('Estado', p.$3),
-              _pair('Departamento', 'Guatemala'),
-              _placeholder(Icons.location_pin, 'Mapa ilustrativo'),
-              const SizedBox(height: 16),
-              _heading('Publicación'),
-              const Text('El historial se conservaría al cambiar el estado.'),
-              const SizedBox(height: 12),
-              if (admin)
-                OutlinedButton(
-                  onPressed: () => _action(
-                    p.$3 == 'Publicado' ? 'Despublicar' : 'Volver a publicar',
-                    reason: true,
-                  ),
-                  child: Text(
-                    p.$3 == 'Publicado' ? 'Despublicar' : 'Volver a publicar',
-                  ),
-                )
-              else
-                const Text('Solo el administrador cambia la publicación.'),
-            ]),
-          ),
-        ),
-      ),
-    ),
-  ]);
-
   Widget _more() => _body([
     _intro('Más secciones', 'Consulta y configuración administrativa.'),
     _card(
@@ -410,73 +375,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ],
       ),
     ),
-  ]);
-
-  static const catalog = <String, List<String>>{
-    'Categorías': [
-      'Naturaleza',
-      'Cultura e historia',
-      'Parques y atracciones',
-      'Entretenimiento',
-    ],
-    'Tipos': ['Parque', 'Reserva natural', 'Zoológico', 'Museo'],
-    'Propiedades': [
-      'Horario habitual',
-      'Precio de entrada',
-      'Indicaciones para llegar',
-      'Estacionamiento',
-    ],
-    'Alias': ['Costo de entrada', 'Cómo llegar'],
-  };
-
-  Widget _catalog() => _body([
-    _intro(
-      'Catálogo',
-      'Categorías, tipos, propiedades y alias. Las etiquetas visibles pueden cambiar sin cambiar los códigos.',
-    ),
-    SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: catalog.keys
-            .map(
-              (s) => Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ChoiceChip(
-                  label: Text(s),
-                  selected: catalogSection == s,
-                  onSelected: (_) => setState(() => catalogSection = s),
-                ),
-              ),
-            )
-            .toList(),
-      ),
-    ),
-    const SizedBox(height: 14),
-    ...catalog[catalogSection]!.map(
-      (label) => Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Card(
-          child: ListTile(
-            title: Text(label),
-            subtitle: const Text('Activo · dato de ejemplo'),
-            trailing: admin ? const Icon(Icons.edit_outlined) : null,
-            onTap: admin ? () => _action('Editar etiqueta: $label') : null,
-          ),
-        ),
-      ),
-    ),
-    if (admin)
-      OutlinedButton.icon(
-        onPressed: () => _action('Agregar elemento'),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Agregar elemento'),
-      )
-    else
-      _card(
-        const Text(
-          'Vista de consulta. Solo el administrador modifica el catálogo.',
-        ),
-      ),
   ]);
 
   Widget _settings() => _body([
@@ -586,57 +484,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ],
     ),
   );
-
-  Widget _placeholder(IconData icon, String label) => Container(
-    width: double.infinity,
-    height: 115,
-    decoration: BoxDecoration(
-      color: const Color(0xFFE4F1EA),
-      borderRadius: BorderRadius.circular(12),
-    ),
-    child: Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Icon(icon, color: const Color(0xFF16764E)),
-        const SizedBox(height: 5),
-        Text(label),
-      ],
-    ),
-  );
-
-  Future<void> _detail(String type, String title, List<Widget> content) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (detailContext) => Scaffold(
-          appBar: AppBar(title: Text('Detalle de $type')),
-          body: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              const Text(
-                'PROTOTIPO · Datos de ejemplo',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 18),
-              Text(
-                title,
-                style: Theme.of(detailContext).textTheme.headlineSmall,
-              ),
-              const SizedBox(height: 18),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: content,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 
   Future<void> _action(String title, {bool reason = false}) async {
     final controller = TextEditingController();
