@@ -22,6 +22,10 @@ class _ReviewRepositoryFake extends ReviewProposalsRepository {
   int decisions = 0;
   int unassignments = 0;
   List<ReviewHistoryEntry> events = [];
+  String? lastListStatus;
+  String? lastListAssignee;
+  bool lastListUnassigned = false;
+  bool lastListStrictAssignment = false;
 
   @override
   String? get currentUserId => 'reviewer';
@@ -33,6 +37,12 @@ class _ReviewRepositoryFake extends ReviewProposalsRepository {
       name: 'Revisor de prueba',
       role: 'Revisor',
       active: 1,
+    ),
+    ReviewStaffMember(
+      id: 'another',
+      name: 'Otra revisora',
+      role: 'Revisor',
+      active: 0,
     ),
   ];
 
@@ -51,8 +61,15 @@ class _ReviewRepositoryFake extends ReviewProposalsRepository {
     String? status,
     String? assignedTo,
     bool unassigned = false,
+    bool strictAssignment = false,
     int offset = 0,
-  }) async => [summary];
+  }) async {
+    lastListStatus = status;
+    lastListAssignee = assignedTo;
+    lastListUnassigned = unassigned;
+    lastListStrictAssignment = strictAssignment;
+    return [summary];
+  }
 
   @override
   Future<ReviewProposalDetail> detail(String id) async => ReviewProposalDetail(
@@ -254,10 +271,10 @@ void main() {
     expect(find.text('Cambios realizados por el solicitante'), findsOneWidget);
   });
 
-  testWidgets('solo el administrador ve la acción de desasignar', (
+  testWidgets('el administrador desasigna solo una revisión en curso', (
     tester,
   ) async {
-    final repository = _ReviewRepositoryFake()..status = 'rechazada';
+    final repository = _ReviewRepositoryFake();
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -278,6 +295,137 @@ void main() {
     await tester.pumpAndSettle();
     expect(repository.unassignments, 1);
     expect(repository.assignedTo, isNull);
+  });
+
+  for (final status in ['rechazada', 'aprobada_publicada']) {
+    testWidgets('el administrador no puede desasignar una $status', (
+      tester,
+    ) async {
+      final repository = _ReviewRepositoryFake()..status = status;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ReviewRequestsScreen(
+              repository: repository,
+              role: AdminRole.admin,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sitio de prueba'));
+      await tester.pumpAndSettle();
+      expect(find.text('Desasignar revisión'), findsNothing);
+      expect(
+        find.text(
+          'La persona asignada sigue registrada. Esta solicitud no cuenta entre las tres revisiones en curso.',
+        ),
+        findsOneWidget,
+      );
+      expect(repository.assignedTo, 'reviewer');
+    });
+  }
+
+  testWidgets('las bandejas se abren de una en una y consultan su alcance', (
+    tester,
+  ) async {
+    final repository = _ReviewRepositoryFake();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReviewRequestsScreen(
+            repository: repository,
+            role: AdminRole.admin,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('¿Qué deseas revisar?'), findsOneWidget);
+    expect(
+      find.text('Elige una tarjeta para ver las solicitudes.'),
+      findsOneWidget,
+    );
+    expect(find.text('Tienes 1 de 3 revisiones en curso'), findsOneWidget);
+    expect(repository.lastListAssignee, 'reviewer');
+    expect(repository.lastListStrictAssignment, isTrue);
+    expect(find.text('Sitio de prueba'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('queue-unassigned')));
+    await tester.pumpAndSettle();
+    expect(repository.lastListUnassigned, isTrue);
+    expect(repository.lastListStrictAssignment, isTrue);
+    expect(find.text('Sitio de prueba'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('queue-team')),
+      250,
+    );
+    await tester.tap(find.byKey(const ValueKey('queue-team')));
+    await tester.pumpAndSettle();
+    expect(find.text('Sitio de prueba'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('member-another')));
+    await tester.pumpAndSettle();
+    expect(repository.lastListAssignee, 'another');
+    expect(repository.lastListStrictAssignment, isTrue);
+    expect(find.text('Sitio de prueba'), findsOneWidget);
+
+    repository.status = 'aprobada_publicada';
+    await tester.ensureVisible(find.byKey(const ValueKey('queue-published')));
+    await tester.tap(find.byKey(const ValueKey('queue-published')));
+    await tester.pumpAndSettle();
+    expect(repository.lastListStatus, 'aprobada_publicada');
+    expect(repository.lastListAssignee, isNull);
+    expect(repository.lastListStrictAssignment, isFalse);
+    expect(find.text('Sitio de prueba'), findsOneWidget);
+    expect(find.textContaining('Aprobada por mí · A mi cargo'), findsNothing);
+  });
+
+  testWidgets('Inicio abre la bandeja de su estado', (tester) async {
+    final repository = _ReviewRepositoryFake();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReviewRequestsScreen(
+            repository: repository,
+            role: AdminRole.admin,
+            initialStatus: 'pendiente_revision',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(repository.lastListStatus, 'pendiente_revision');
+    await tester.tap(find.text('Ver todo'));
+    await tester.pumpAndSettle();
+    expect(repository.lastListStatus, isNull);
+  });
+
+  testWidgets('las tarjetas caben con texto ampliado en pantalla estrecha', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+        child: MaterialApp(
+          home: Scaffold(
+            body: ReviewRequestsScreen(
+              repository: _ReviewRepositoryFake(),
+              role: AdminRole.admin,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Mis revisiones'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Sin responsable'), 180);
+    expect(find.text('Sin responsable'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('otra cuenta asignada no puede decidir desde la pantalla', (

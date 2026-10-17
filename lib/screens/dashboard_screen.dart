@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:turistar_admin/widgets/app_dialog.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:turistar_admin/data/admin_auth_repository.dart';
+import 'package:turistar_admin/data/account_profile_repository.dart';
 import 'package:turistar_admin/data/admin_users_repository.dart';
 import 'package:turistar_admin/data/catalog_repository.dart';
 import 'package:turistar_admin/data/dashboard_repository.dart';
 import 'package:turistar_admin/data/places_repository.dart';
 import 'package:turistar_admin/data/review_proposals_repository.dart';
 import 'package:turistar_admin/screens/admin_users_screen.dart';
+import 'package:turistar_admin/screens/account_profile_screen.dart';
 import 'package:turistar_admin/screens/catalog_screen.dart';
 import 'package:turistar_admin/screens/places_screen.dart';
 import 'package:turistar_admin/screens/review_requests_screen.dart';
@@ -21,6 +24,7 @@ class DashboardScreen extends StatefulWidget {
     this.dashboardRepository,
     this.placesRepository,
     this.catalogRepository,
+    this.profileRepository,
   });
 
   final AdminRole role;
@@ -29,6 +33,7 @@ class DashboardScreen extends StatefulWidget {
   final DashboardDataRepository? dashboardRepository;
   final PlacesRepository? placesRepository;
   final CatalogRepository? catalogRepository;
+  final AccountProfileRepository? profileRepository;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -40,6 +45,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   late final DashboardDataRepository _dashboardRepository;
   late final PlacesRepository _placesRepository;
   late final CatalogRepository _catalogRepository;
+  late final AccountProfileRepository _profileRepository;
   DashboardSnapshot? _snapshot;
   String? _dashboardError;
   int _dashboardRevision = 0;
@@ -49,29 +55,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool get admin => widget.role == AdminRole.admin;
 
   void _showCurrentAccount() {
-    final email =
-        widget.client.auth.currentUser?.email ?? 'Correo no disponible';
-    showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Cuenta actual'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Correo'),
-            SelectableText(email),
-            const SizedBox(height: 14),
-            const Text('Rol'),
-            Text(admin ? 'Administrador' : 'Revisor de lugares'),
-          ],
+    final user = widget.client.auth.currentUser;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AccountProfileScreen(
+          userId: user?.id,
+          authEmail: user?.email,
+          repository: _profileRepository,
+          onSignOut: widget.onSignOut,
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cerrar'),
-          ),
-        ],
       ),
     );
   }
@@ -88,6 +80,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         widget.placesRepository ?? SupabasePlacesRepository(widget.client);
     _catalogRepository =
         widget.catalogRepository ?? SupabaseCatalogRepository(widget.client);
+    _profileRepository =
+        widget.profileRepository ??
+        SupabaseAccountProfileRepository(widget.client);
     _loadDashboard();
   }
 
@@ -340,6 +335,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 Icons.category_outlined,
                 () => open(3, 'Catálogo'),
               ),
+              _menu(
+                'Mi perfil',
+                Icons.person_outline_rounded,
+                _showCurrentAccount,
+              ),
             ],
           ),
         ),
@@ -489,7 +489,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final controller = TextEditingController();
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => AppDialog(
+        icon: Icons.info_outline_rounded,
         title: Text(title),
         content: Column(
           mainAxisSize: MainAxisSize.min,

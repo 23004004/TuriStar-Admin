@@ -98,19 +98,32 @@ class ReviewProposalsRepository {
 
   final SupabaseClient client;
   static const pageSize = 25;
+  static const assignmentCountPageSize = 500;
+  static const maxAssignments = 3;
+  static const activeAssignmentStatuses = [
+    'pendiente_revision',
+    'en_revision',
+    'cambios_solicitados',
+  ];
 
   String? get currentUserId => client.auth.currentUser?.id;
 
   Future<List<ReviewStaffMember>> reviewers() async {
     final profiles = await client.rpc('listar_personal_revision_lugares');
-    final activeRows = await client
-        .from('propuestas_lugares')
-        .select('asignado_a')
-        .not('asignado_a', 'is', null);
     final counts = <String, int>{};
-    for (final row in activeRows) {
-      final id = row['asignado_a'] as String?;
-      if (id != null) counts[id] = (counts[id] ?? 0) + 1;
+    for (var offset = 0; ; offset += assignmentCountPageSize) {
+      final activeRows = await client
+          .from('propuestas_lugares')
+          .select('id,asignado_a')
+          .not('asignado_a', 'is', null)
+          .inFilter('estado', activeAssignmentStatuses)
+          .order('id', ascending: true)
+          .range(offset, offset + assignmentCountPageSize - 1);
+      for (final row in activeRows) {
+        final id = row['asignado_a'] as String?;
+        if (id != null) counts[id] = (counts[id] ?? 0) + 1;
+      }
+      if (activeRows.length < assignmentCountPageSize) break;
     }
     return [
       for (final row in profiles)
@@ -156,6 +169,7 @@ class ReviewProposalsRepository {
     String? status,
     String? assignedTo,
     bool unassigned = false,
+    bool strictAssignment = false,
     int offset = 0,
   }) async {
     var query = client
@@ -164,11 +178,7 @@ class ReviewProposalsRepository {
           'id,nombre,estado,creado_en,id_categoria,autor_id,asignado_a,ultimo_revisor_id',
         );
     if (status == null) {
-      query = query.inFilter('estado', [
-        'pendiente_revision',
-        'en_revision',
-        'cambios_solicitados',
-      ]);
+      query = query.inFilter('estado', activeAssignmentStatuses);
     } else {
       query = query.eq('estado', status);
     }
@@ -176,19 +186,25 @@ class ReviewProposalsRepository {
         status == 'aprobada_publicada' || status == 'cambios_solicitados'
         ? 'ultimo_revisor_id'
         : 'asignado_a';
-    if (status == null && assignedTo != null) {
+    if (status == null && assignedTo != null && !strictAssignment) {
       query = query.or(
         'asignado_a.eq.$assignedTo,and(estado.eq.cambios_solicitados,ultimo_revisor_id.eq.$assignedTo)',
       );
     } else if (assignedTo != null) {
-      query = query.eq(responsibleColumn, assignedTo);
+      query = query.eq(
+        strictAssignment ? 'asignado_a' : responsibleColumn,
+        assignedTo,
+      );
     }
-    if (status == null && unassigned) {
+    if (status == null && unassigned && !strictAssignment) {
       query = query.or(
         'and(estado.neq.cambios_solicitados,asignado_a.is.null),and(estado.eq.cambios_solicitados,ultimo_revisor_id.is.null)',
       );
     } else if (unassigned) {
-      query = query.isFilter(responsibleColumn, null);
+      query = query.isFilter(
+        strictAssignment ? 'asignado_a' : responsibleColumn,
+        null,
+      );
     }
     final rows = await query
         .order('creado_en', ascending: false)

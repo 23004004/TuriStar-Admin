@@ -7,8 +7,10 @@ abstract final class AppColors {
   static const orange = Color(0xFFF08519);
   static const charcoal = Color(0xFF575757);
   static const lightGray = Color(0xFFB2B2B2);
-  static const surface = Color(0xFFF7FAFF);
-  static const paleBlue = Color(0xFFEAF3FC);
+  static const surface = Color(0xFFFAFBFD);
+  static const paleBlue = Color(0xFFF2F6FC);
+  static const softOrange = Color(0xFFFFF5E9);
+  static const outlineSoft = Color(0xFFE2E7EF);
 }
 
 abstract final class AppSpacing {
@@ -41,13 +43,13 @@ abstract final class AppTheme {
       onPrimaryContainer: AppColors.navy,
       secondary: AppColors.orange,
       onSecondary: AppColors.navy,
-      secondaryContainer: AppColors.yellow,
+      secondaryContainer: AppColors.softOrange,
       onSecondaryContainer: AppColors.navy,
       surface: Colors.white,
       onSurface: AppColors.navy,
       onSurfaceVariant: AppColors.charcoal,
       outline: AppColors.lightGray,
-      outlineVariant: Color(0xFFD8E2EF),
+      outlineVariant: AppColors.outlineSoft,
     );
 
     return ThemeData(
@@ -81,6 +83,13 @@ abstract final class AppTheme {
           borderRadius: BorderRadius.circular(AppRadii.medium),
           side: BorderSide(color: colorScheme.outlineVariant),
         ),
+      ),
+      chipTheme: const ChipThemeData(
+        backgroundColor: Colors.white,
+        selectedColor: AppColors.paleBlue,
+        checkmarkColor: AppColors.blue,
+        side: BorderSide(color: AppColors.outlineSoft),
+        labelStyle: TextStyle(color: AppColors.navy),
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: colorScheme.surface,
@@ -119,7 +128,7 @@ abstract final class AppTheme {
           foregroundColor: AppColors.navy,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           textStyle: const TextStyle(fontWeight: FontWeight.w600),
-          side: const BorderSide(color: AppColors.blue, width: 1.5),
+          side: const BorderSide(color: AppColors.outlineSoft),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppRadii.pill),
           ),
@@ -130,11 +139,11 @@ abstract final class AppTheme {
         fillColor: AppColors.paleBlue,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppRadii.medium),
-          borderSide: BorderSide.none,
+          borderSide: const BorderSide(color: AppColors.outlineSoft),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppRadii.medium),
-          borderSide: BorderSide.none,
+          borderSide: const BorderSide(color: AppColors.outlineSoft),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppRadii.medium),

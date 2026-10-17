@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:turistar_admin/widgets/app_dialog.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:turistar_admin/data/admin_auth_repository.dart';
 import 'package:turistar_admin/data/places_repository.dart';
@@ -252,7 +253,8 @@ class _PlaceDetailScreenState extends State<_PlaceDetailScreen> {
     final confirmedReason = await showDialog<String>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, updateDialog) => AlertDialog(
+        builder: (dialogContext, updateDialog) => AppDialog(
+          icon: publish ? Icons.public_outlined : Icons.visibility_off_outlined,
           title: Text(publish ? 'Volver a publicar' : 'Despublicar lugar'),
           content: Column(
             mainAxisSize: MainAxisSize.min,

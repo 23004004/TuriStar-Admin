@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:turistar_admin/widgets/app_dialog.dart';
 import 'package:turistar_admin/data/admin_users_repository.dart';
 
 class AdminUsersScreen extends StatefulWidget {
@@ -221,7 +222,8 @@ class _UserDetailScreenState extends State<_UserDetailScreen> {
     final nextName = await showDialog<String>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, updateDialog) => AlertDialog(
+        builder: (dialogContext, updateDialog) => AppDialog(
+          icon: Icons.person_outline_rounded,
           title: const Text('Editar nombre'),
           content: TextFormField(
             initialValue: enteredName,
@@ -260,7 +262,10 @@ class _UserDetailScreenState extends State<_UserDetailScreen> {
     final activate = !_profile.isActive;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => AppDialog(
+        icon: activate
+            ? Icons.person_add_alt_1_outlined
+            : Icons.person_off_outlined,
         title: Text(activate ? 'Reactivar cuenta' : 'Desactivar cuenta'),
         content: Text(
           activate ? 'La cuenta podrá volver a iniciar sesión.' : 'La cuenta perderá acceso al vencer su sesión. Su historial se conservará. Reasigna sus revisiones antes de continuar.',
@@ -314,7 +319,8 @@ class _UserDetailScreenState extends State<_UserDetailScreen> {
     final nextRole = await showDialog<int>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, updateDialog) => AlertDialog(
+        builder: (dialogContext, updateDialog) => AppDialog(
+          icon: Icons.admin_panel_settings_outlined,
           title: const Text('Cambiar rol'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
