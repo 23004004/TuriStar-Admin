@@ -164,6 +164,7 @@ abstract class AttributeAdminRepository {
   Future<List<AttributeCategory>> categories();
   Future<AttributeDefinition> load(String id);
   Future<String> save(AttributeInput input, {String? id});
+  Future<void> delete(String id);
 }
 
 class SupabaseAttributeAdminRepository implements AttributeAdminRepository {
@@ -240,5 +241,10 @@ class SupabaseAttributeAdminRepository implements AttributeAdminRepository {
       },
     );
     return result as String;
+  }
+
+  @override
+  Future<void> delete(String id) async {
+    await client.rpc('eliminar_atributo_catalogo', params: {'p_id': id});
   }
 }

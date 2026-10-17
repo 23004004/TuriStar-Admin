@@ -399,6 +399,9 @@ class _FakeAttributeRepository implements AttributeAdminRepository {
   bool fail = false;
 
   @override
+  Future<void> delete(String id) async {}
+
+  @override
   Future<List<AttributeCategory>> categories() async => const [
     AttributeCategory(id: 2, name: 'Naturaleza'),
   ];

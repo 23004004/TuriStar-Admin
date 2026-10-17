@@ -4,11 +4,13 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:turistar_admin/data/admin_auth_repository.dart';
 import 'package:turistar_admin/data/account_profile_repository.dart';
 import 'package:turistar_admin/data/admin_users_repository.dart';
+import 'package:turistar_admin/data/attribute_admin_repository.dart';
 import 'package:turistar_admin/data/catalog_repository.dart';
 import 'package:turistar_admin/data/dashboard_repository.dart';
 import 'package:turistar_admin/data/places_repository.dart';
 import 'package:turistar_admin/data/review_proposals_repository.dart';
 import 'package:turistar_admin/screens/admin_users_screen.dart';
+import 'package:turistar_admin/screens/attributes_screen.dart';
 import 'package:turistar_admin/screens/account_profile_screen.dart';
 import 'package:turistar_admin/screens/catalog_screen.dart';
 import 'package:turistar_admin/screens/places_screen.dart';
@@ -139,7 +141,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
       body: Column(
         children: [
-          if (tab == 3 && section != 'Usuarios' && section != 'Catálogo')
+          if (tab == 3 && section != 'Usuarios' && section != 'Catálogo' && section != 'Propiedades')
             Container(
               width: double.infinity,
               color: const Color(0xFFFFF1D8),
@@ -195,6 +197,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
     if (section == 'Catálogo') {
       return CatalogScreen(repository: _catalogRepository, role: widget.role);
+    }
+    if (section == 'Propiedades' && admin) {
+      return AttributesScreen(
+        repository: SupabaseAttributeAdminRepository(widget.client),
+        catalog: _catalogRepository,
+        role: widget.role,
+      );
     }
     if (section == 'Configuración') return _settings();
     return _more();
@@ -335,6 +344,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 Icons.category_outlined,
                 () => open(3, 'Catálogo'),
               ),
+              if (admin)
+                _menu(
+                  'Propiedades',
+                  Icons.tune_rounded,
+                  () => open(3, 'Propiedades'),
+                ),
               _menu(
                 'Mi perfil',
                 Icons.person_outline_rounded,
@@ -367,6 +382,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
           _menu('Catálogo', Icons.category_outlined, () => open(3, 'Catálogo')),
           const Divider(),
+          if (admin) ...[
+            _menu('Propiedades', Icons.tune_rounded, () => open(3, 'Propiedades')),
+            const Divider(),
+          ],
           _menu(
             'Configuración',
             Icons.settings_outlined,
