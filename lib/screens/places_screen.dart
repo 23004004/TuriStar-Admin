@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:turistar_admin/widgets/app_dialog.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:turistar_admin/data/admin_auth_repository.dart';
 import 'package:turistar_admin/data/places_repository.dart';
+import 'package:turistar_admin/screens/place_editor_screen.dart';
 
 class PlacesScreen extends StatefulWidget {
   const PlacesScreen({super.key, required this.repository, required this.role});
@@ -170,7 +172,9 @@ class _PlacesScreenState extends State<PlacesScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('Página ${_page + 1} · ${places.length} lugares'),
+                Expanded(
+                  child: Text('Página ${_page + 1} · ${places.length} lugares'),
+                ),
                 Row(
                   children: [
                     IconButton(
@@ -242,6 +246,23 @@ class _PlaceDetailScreenState extends State<_PlaceDetailScreen> {
       setState(() => _detail = result);
     } catch (_) {
       if (mounted) setState(() => _error = 'No se pudo cargar el lugar.');
+    }
+  }
+
+  Future<void> _openEditor() async {
+    final detail = _detail;
+    if (detail == null) return;
+    final updated = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => PlaceEditorScreen(
+          place: detail.place,
+          images: detail.images,
+          repository: widget.repository,
+        ),
+      ),
+    );
+    if (updated == true && mounted) {
+      await _load();
     }
   }
 
@@ -326,7 +347,17 @@ class _PlaceDetailScreenState extends State<_PlaceDetailScreen> {
     final detail = _detail;
     final admin = widget.role == AdminRole.admin;
     return Scaffold(
-      appBar: AppBar(title: const Text('Detalle del lugar')),
+      appBar: AppBar(
+        title: const Text('Detalle del lugar'),
+        actions: [
+          if (admin && detail != null)
+            IconButton(
+              icon: const Icon(Icons.edit_rounded),
+              tooltip: 'Editar sitio',
+              onPressed: _openEditor,
+            ),
+        ],
+      ),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
@@ -351,6 +382,17 @@ class _PlaceDetailScreenState extends State<_PlaceDetailScreen> {
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
               const SizedBox(height: 14),
+
+              // Fotografía del lugar
+              if (detail.images.isNotEmpty) ...[
+                _PlaceImageView(
+                  repository: widget.repository,
+                  storagePath: detail.images.first.storagePath,
+                ),
+                const SizedBox(height: 14),
+              ],
+
+              // Tarjeta Información General
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
@@ -384,23 +426,38 @@ class _PlaceDetailScreenState extends State<_PlaceDetailScreen> {
                 ),
               ),
               if (admin) ...[
-                const SizedBox(height: 18),
-                FilledButton.icon(
-                  onPressed: _saving ? null : _changePublication,
-                  icon: Icon(
-                    detail.place.published
-                        ? Icons.visibility_off_outlined
-                        : Icons.visibility_outlined,
-                  ),
-                  label: Text(
-                    _saving
-                        ? 'Guardando...'
-                        : detail.place.published
-                        ? 'Despublicar'
-                        : 'Volver a publicar',
-                  ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: _openEditor,
+                        icon: const Icon(Icons.edit_rounded, size: 18),
+                        label: const Text('Editar sitio turístico'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: _saving ? null : _changePublication,
+                        icon: Icon(
+                          detail.place.published
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          size: 18,
+                        ),
+                        label: Text(
+                          _saving
+                              ? 'Guardando...'
+                              : detail.place.published
+                              ? 'Despublicar'
+                              : 'Volver a publicar',
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 20),
                 Text(
                   'Historial de publicación',
                   style: Theme.of(context).textTheme.titleMedium,
@@ -426,7 +483,103 @@ class _PlaceDetailScreenState extends State<_PlaceDetailScreen> {
                         isThreeLine: true,
                       ),
                     ),
+                const SizedBox(height: 14),
               ],
+
+              // Tarjeta de Validaciones para Visita
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.verified_user_outlined),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Validaciones de visita',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Métodos requeridos para validar y confirmar la visita de un turista en este sitio:',
+                        style: TextStyle(fontSize: 13, color: Colors.grey),
+                      ),
+                      const SizedBox(height: 14),
+                      _validationItem(
+                        icon: Icons.gps_fixed_rounded,
+                        title: 'Ubicación / GPS',
+                        subtitle: detail.place.requiresGpsVerification
+                            ? 'Activa · Radio de tolerancia: ${detail.place.gpsRadiusMeters ?? 300} metros'
+                            : 'Inactiva',
+                        active: detail.place.requiresGpsVerification,
+                      ),
+                      const SizedBox(height: 10),
+                      _validationItem(
+                        icon: Icons.qr_code_2_rounded,
+                        title: 'Código QR en el sitio',
+                        subtitle: detail.place.requiresQrVerification
+                            ? 'Activa · Código esperado: ${detail.place.expectedQrCode ?? "Estándar"}'
+                            : 'Inactiva',
+                        active: detail.place.requiresQrVerification,
+                      ),
+                      const SizedBox(height: 10),
+                      _validationItem(
+                        icon: Icons.photo_camera_rounded,
+                        title: 'Fotografía en el sitio',
+                        subtitle: detail.place.requiresPhotoVerification
+                            ? 'Activa · Requiere fotografía en tiempo real del lugar'
+                            : 'Inactiva',
+                        active: detail.place.requiresPhotoVerification,
+                      ),
+                      const SizedBox(height: 10),
+                      _validationItem(
+                        icon: Icons.nfc_rounded,
+                        title: 'Etiqueta NFC en el sitio',
+                        subtitle: detail.place.requiresNfcVerification
+                            ? 'Activa · Código esperado: ${detail.place.expectedNfcCode ?? "Estándar"}'
+                            : 'Inactiva',
+                        active: detail.place.requiresNfcVerification,
+                      ),
+                      if (detail.place.badgeTitle != null ||
+                          detail.place.badgeIcon != null) ...[
+                        const Divider(height: 24),
+                        Row(
+                          children: [
+                            Icon(
+                              _badgeIconData(detail.place.badgeIcon),
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Insignia de recompensa',
+                                    style:
+                                        Theme.of(context).textTheme.bodySmall,
+                                  ),
+                                  Text(
+                                    detail.place.badgeTitle ??
+                                        'Insignia otorgada al completar visita',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
             ],
           ],
         ),
@@ -446,6 +599,62 @@ class _PlaceDetailScreenState extends State<_PlaceDetailScreen> {
     ),
   );
 
+  Widget _validationItem({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool active,
+  }) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Icon(
+        icon,
+        size: 20,
+        color: active
+            ? Theme.of(context).colorScheme.primary
+            : Colors.grey[400],
+      ),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
+                color: active ? null : Colors.grey[600],
+              ),
+            ),
+            Text(
+              subtitle,
+              style: TextStyle(
+                fontSize: 12,
+                color: active ? null : Colors.grey[500],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+
+  IconData _badgeIconData(String? iconName) => switch (iconName) {
+    'workspace_premium' => Icons.workspace_premium_rounded,
+    'park' => Icons.park_rounded,
+    'school' => Icons.school_rounded,
+    'castle' => Icons.castle_rounded,
+    'museum' => Icons.museum_rounded,
+    'hiking' => Icons.hiking_rounded,
+    'explore' => Icons.explore_rounded,
+    'forest' => Icons.forest_rounded,
+    'photo_camera' => Icons.photo_camera_rounded,
+    'terrain' => Icons.terrain_rounded,
+    'church' => Icons.church_rounded,
+    _ => Icons.workspace_premium_rounded,
+  };
+
   String _date(DateTime value) {
     final local = value.toLocal();
     final day = local.day.toString().padLeft(2, '0');
@@ -453,3 +662,58 @@ class _PlaceDetailScreenState extends State<_PlaceDetailScreen> {
     return '$day/$month/${local.year}';
   }
 }
+
+class _PlaceImageView extends StatefulWidget {
+  const _PlaceImageView({
+    required this.repository,
+    required this.storagePath,
+  });
+
+  final PlacesRepository repository;
+  final String storagePath;
+
+  @override
+  State<_PlaceImageView> createState() => _PlaceImageViewState();
+}
+
+class _PlaceImageViewState extends State<_PlaceImageView> {
+  late Future<Uint8List> _future = widget.repository.downloadImage(
+    widget.storagePath,
+  );
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(12),
+    child: SizedBox(
+      width: double.infinity,
+      height: 220,
+      child: FutureBuilder<Uint8List>(
+        future: _future,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError || snapshot.data == null) {
+            return Center(
+              child: TextButton.icon(
+                onPressed: () => setState(() {
+                  _future = widget.repository.downloadImage(widget.storagePath);
+                }),
+                icon: const Icon(Icons.refresh_rounded),
+                label: const Text('Reintentar cargar foto'),
+              ),
+            );
+          }
+          return Image.memory(
+            snapshot.data!,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => const Center(
+              child: Text('No se pudo visualizar la imagen.'),
+            ),
+          );
+        },
+      ),
+    ),
+  );
+}
+

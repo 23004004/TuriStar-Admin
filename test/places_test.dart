@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:turistar_admin/data/admin_auth_repository.dart';
 import 'package:turistar_admin/data/places_repository.dart';
+import 'package:turistar_admin/screens/place_editor_screen.dart';
 import 'package:turistar_admin/screens/places_screen.dart';
 
 void main() {
@@ -101,6 +103,8 @@ void main() {
               ? '[{"actor_id":"admin","publicado_nuevo":false,"motivo":"En mantenimiento","creado_en":"2026-10-10T12:00:00Z"}]'
               : path.endsWith('/perfiles')
               ? '[{"id":"admin","nombre_completo":"Ana","email":"ana@example.com"}]'
+              : path.endsWith('/lugares_imagenes')
+              ? '[]'
               : path.endsWith('/rpc/establecer_publicacion_lugar')
               ? ''
               : throw StateError('Consulta inesperada: $path');
@@ -192,6 +196,79 @@ void main() {
     expect(find.text('Historial de publicación'), findsNothing);
     expect(repository.includeHistory, isFalse);
   });
+
+  testWidgets(
+    'administrador ve validaciones de visita, abre editor y guarda cambios',
+    (tester) async {
+      final repository = _FakePlacesRepository();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PlacesScreen(repository: repository, role: AdminRole.admin),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Abrir detalle
+      await tester.tap(find.text('Parque Berlin'));
+      await tester.pumpAndSettle();
+
+      // Verificar que se muestre el botón de editar
+      expect(find.text('Editar sitio turístico'), findsOneWidget);
+
+      // Desplazarse para verificar que se muestre la sección de validaciones de visita
+      final validationsHeader = find.text('Validaciones de visita');
+      await tester.scrollUntilVisible(validationsHeader, 200);
+      expect(validationsHeader, findsOneWidget);
+      expect(find.text('Ubicación / GPS'), findsOneWidget);
+      expect(find.text('Código QR en el sitio'), findsOneWidget);
+      expect(find.text('Fotografía en el sitio'), findsOneWidget);
+      expect(find.text('Etiqueta NFC en el sitio'), findsOneWidget);
+
+      // Abrir el editor de sitio mediante el botón del AppBar
+      await tester.tap(find.byTooltip('Editar sitio'));
+      await tester.pumpAndSettle();
+
+      // Comprobar campos del editor
+      expect(find.text('Editar sitio turístico'), findsWidgets);
+      expect(find.text('Fotografía del sitio'), findsOneWidget);
+      expect(find.text('Información general'), findsOneWidget);
+
+      // Modificar el nombre
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Nombre del sitio *'),
+        'Parque Berlin Renovado',
+      );
+
+      // Desplazarse hacia la opción de verificación QR
+      final qrSwitch = find.widgetWithText(
+        SwitchListTile,
+        'Verificación por Código QR',
+      );
+      await tester.scrollUntilVisible(
+        qrSwitch,
+        200,
+        scrollable: find.descendant(
+          of: find.byType(PlaceEditorScreen),
+          matching: find.byType(Scrollable),
+        ).first,
+      );
+      await tester.ensureVisible(qrSwitch);
+      await tester.pumpAndSettle();
+      expect(qrSwitch, findsOneWidget);
+      await tester.tap(qrSwitch);
+      await tester.pumpAndSettle();
+
+      // Guardar cambios desde la barra superior
+      await tester.tap(find.widgetWithText(TextButton, 'Guardar'));
+      await tester.pumpAndSettle();
+
+      // Verificar que el repositorio recibió los cambios
+      expect(repository.updatedName, 'Parque Berlin Renovado');
+      expect(repository.updatedRequiresQr, isTrue);
+    },
+  );
 }
 
 class _FakePlacesRepository implements PlacesRepository {
@@ -201,13 +278,38 @@ class _FakePlacesRepository implements PlacesRepository {
   bool? includeHistory;
   PlacePublicationFilter? lastFilter;
 
+  String? updatedName;
+  int? updatedCategoryId;
+  String? updatedDescription;
+  String? updatedDepartment;
+  bool? updatedRequiresGps;
+  int? updatedGpsRadius;
+  bool? updatedRequiresQr;
+  String? updatedQrCode;
+  bool? updatedRequiresPhoto;
+  bool? updatedRequiresNfc;
+  String? updatedNfcCode;
+  String? updatedBadgeIcon;
+  String? updatedBadgeTitle;
+  List<PlaceImage>? updatedImages;
+
   ManagedPlace get place => ManagedPlace(
     id: 'place',
-    name: 'Parque Berlin',
-    category: 'Naturaleza',
+    name: updatedName ?? 'Parque Berlin',
+    categoryId: updatedCategoryId ?? 2,
+    category: updatedCategoryId == 1 ? 'Categoria de Prueba' : 'Naturaleza',
     published: published,
-    description: 'Un parque',
-    department: 'Guatemala',
+    description: updatedDescription ?? 'Un parque',
+    department: updatedDepartment ?? 'Guatemala',
+    requiresGpsVerification: updatedRequiresGps ?? true,
+    gpsRadiusMeters: updatedGpsRadius ?? 300,
+    requiresQrVerification: updatedRequiresQr ?? false,
+    expectedQrCode: updatedQrCode,
+    requiresPhotoVerification: updatedRequiresPhoto ?? true,
+    requiresNfcVerification: updatedRequiresNfc ?? false,
+    expectedNfcCode: updatedNfcCode,
+    badgeIcon: updatedBadgeIcon ?? 'workspace_premium',
+    badgeTitle: updatedBadgeTitle ?? 'Explorador Berlin',
   );
 
   @override
@@ -238,6 +340,7 @@ class _FakePlacesRepository implements PlacesRepository {
                 actor: 'Ana',
               ),
             ],
+      images: updatedImages ?? const [],
     );
   }
 
@@ -250,5 +353,65 @@ class _FakePlacesRepository implements PlacesRepository {
     this.published = published;
     savedPublished = published;
     savedReason = reason;
+  }
+
+  @override
+  Future<List<PlaceCategory>> loadCategories() async => const [
+    PlaceCategory(id: 1, name: 'Categoria de Prueba'),
+    PlaceCategory(id: 2, name: 'Naturaleza'),
+  ];
+
+  @override
+  Future<List<PlaceDepartment>> loadDepartments() async => const [
+    PlaceDepartment(code: '010', name: 'Guatemala'),
+    PlaceDepartment(code: '030', name: 'Sacatepéquez'),
+  ];
+
+  @override
+  Future<Uint8List> downloadImage(String path) async =>
+      Uint8List.fromList([0, 1, 2, 3]);
+
+  @override
+  Future<String> uploadImage(
+    String placeId,
+    Uint8List bytes, {
+    String? fileName,
+  }) async =>
+      'lugares/$placeId/${fileName ?? "test.jpg"}';
+
+  @override
+  Future<void> updatePlace({
+    required String id,
+    required String name,
+    required int categoryId,
+    String? description,
+    String? department,
+    String? departmentCode,
+    String? municipality,
+    required bool requiresGpsVerification,
+    int? gpsRadiusMeters,
+    required bool requiresQrVerification,
+    String? expectedQrCode,
+    required bool requiresPhotoVerification,
+    required bool requiresNfcVerification,
+    String? expectedNfcCode,
+    String? badgeIcon,
+    String? badgeTitle,
+    List<PlaceImage>? images,
+  }) async {
+    updatedName = name;
+    updatedCategoryId = categoryId;
+    updatedDescription = description;
+    updatedDepartment = department;
+    updatedRequiresGps = requiresGpsVerification;
+    updatedGpsRadius = gpsRadiusMeters;
+    updatedRequiresQr = requiresQrVerification;
+    updatedQrCode = expectedQrCode;
+    updatedRequiresPhoto = requiresPhotoVerification;
+    updatedRequiresNfc = requiresNfcVerification;
+    updatedNfcCode = expectedNfcCode;
+    updatedBadgeIcon = badgeIcon;
+    updatedBadgeTitle = badgeTitle;
+    updatedImages = images;
   }
 }
