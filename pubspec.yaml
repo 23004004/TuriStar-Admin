@@ -37,6 +37,7 @@ dependencies:
   flutter_map: ^8.3.2
   latlong2: ^0.10.1
   image_picker: ^1.2.4
+  file_selector_platform_interface: ^2.7.0
 
 dev_dependencies:
   flutter_test:

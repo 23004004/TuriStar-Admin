@@ -531,7 +531,9 @@ class _PlaceDetailScreenState extends State<_PlaceDetailScreen> {
                         icon: Icons.photo_camera_rounded,
                         title: 'Fotografía en el sitio',
                         subtitle: detail.place.requiresPhotoVerification
-                            ? 'Activa · Requiere fotografía en tiempo real del lugar'
+                            ? (detail.challenges.isNotEmpty
+                                ? 'Activa · Desafío AR: "${detail.challenges.first.title}" (similitud ≥ 80%)'
+                                : 'Activa · Desafío fotográfico AR (similitud ≥ 80%)')
                             : 'Inactiva',
                         active: detail.place.requiresPhotoVerification,
                       ),
@@ -580,6 +582,49 @@ class _PlaceDetailScreenState extends State<_PlaceDetailScreen> {
                   ),
                 ),
               ),
+
+              // Tarjeta de Marcadores AR y Audioguías si existen
+              if (detail.arMarkers.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.view_in_ar_rounded, color: Colors.deepOrange),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Marcadores AR y Audioguías (${detail.arMarkers.length})',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        for (final marker in detail.arMarkers)
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: CircleAvatar(
+                              backgroundColor: Colors.deepOrange.withValues(alpha: 0.15),
+                              child: const Icon(Icons.view_in_ar_rounded, color: Colors.deepOrange, size: 20),
+                            ),
+                            title: Text(
+                              marker.title,
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                            ),
+                            subtitle: Text(
+                              '${marker.description}\n${marker.audioPath != null ? "🎧 Audioguía MP3 registrada" : "Sin audioguía"} · Similitud AR: ${(marker.tolerance * 100).toInt()}%',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            isThreeLine: true,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ],
           ],
         ),

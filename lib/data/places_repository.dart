@@ -95,16 +95,72 @@ class PlacePublicationEvent {
   final String actor;
 }
 
+class PlaceChallengeItem {
+  const PlaceChallengeItem({
+    this.id,
+    required this.placeId,
+    required this.title,
+    this.description = '',
+    this.hint,
+    this.referencePhotoPath,
+    this.tolerance = 0.80,
+    this.order = 1,
+    this.isAr = true,
+    this.isActive = true,
+  });
+
+  final String? id;
+  final String placeId;
+  final String title;
+  final String description;
+  final String? hint;
+  final String? referencePhotoPath;
+  final double tolerance;
+  final int order;
+  final bool isAr;
+  final bool isActive;
+}
+
+class PlaceArMarkerItem {
+  const PlaceArMarkerItem({
+    this.id,
+    required this.placeId,
+    required this.title,
+    required this.description,
+    required this.referencePhotoPath,
+    this.audioPath,
+    this.tolerance = 0.80,
+    this.iconName = 'view_in_ar',
+    this.order = 1,
+    this.isActive = true,
+  });
+
+  final String? id;
+  final String placeId;
+  final String title;
+  final String description;
+  final String referencePhotoPath;
+  final String? audioPath;
+  final double tolerance;
+  final String iconName;
+  final int order;
+  final bool isActive;
+}
+
 class ManagedPlaceDetail {
   const ManagedPlaceDetail({
     required this.place,
     required this.history,
     this.images = const [],
+    this.challenges = const [],
+    this.arMarkers = const [],
   });
 
   final ManagedPlace place;
   final List<PlacePublicationEvent> history;
   final List<PlaceImage> images;
+  final List<PlaceChallengeItem> challenges;
+  final List<PlaceArMarkerItem> arMarkers;
 }
 
 abstract class PlacesRepository {
@@ -133,6 +189,39 @@ abstract class PlacesRepository {
     Uint8List bytes, {
     String? fileName,
   });
+
+  Future<List<PlaceChallengeItem>> loadChallenges(String placeId) async => const [];
+
+  Future<List<PlaceArMarkerItem>> loadArMarkers(String placeId) async => const [];
+
+  Future<String> uploadChallengePhoto(
+    String placeId,
+    Uint8List bytes, {
+    String? fileName,
+  }) async =>
+      'desafios/$placeId/${fileName ?? "desafio.jpg"}';
+
+  Future<String> uploadArMarkerPhoto(
+    String placeId,
+    Uint8List bytes, {
+    String? fileName,
+  }) async =>
+      'marcadores_ar/$placeId/${fileName ?? "marcador.jpg"}';
+
+  Future<String> uploadArAudio(
+    String placeId,
+    Uint8List bytes, {
+    String? fileName,
+  }) async =>
+      'audios_ar/$placeId/${fileName ?? "audioguia.mp3"}';
+
+  Future<void> saveChallenge(PlaceChallengeItem challenge) async {}
+
+  Future<void> deleteChallenge(String challengeId) async {}
+
+  Future<void> saveArMarker(PlaceArMarkerItem marker) async {}
+
+  Future<void> deleteArMarker(String markerId) async {}
 
   Future<void> updatePlace({
     required String id,
@@ -228,11 +317,20 @@ class SupabasePlacesRepository implements PlacesRepository {
       // Continuar si lugares_imagenes no está configurada o en ambiente de pruebas
     }
 
+    List<PlaceChallengeItem> challenges = const [];
+    List<PlaceArMarkerItem> arMarkers = const [];
+    try {
+      challenges = await loadChallenges(id);
+      arMarkers = await loadArMarkers(id);
+    } catch (_) {}
+
     if (!includeHistory) {
       return ManagedPlaceDetail(
         place: _placeFrom(row, categories),
         history: const [],
         images: images,
+        challenges: challenges,
+        arMarkers: arMarkers,
       );
     }
     final historyRows = await client
@@ -268,6 +366,8 @@ class SupabasePlacesRepository implements PlacesRepository {
           ),
       ],
       images: images,
+      challenges: challenges,
+      arMarkers: arMarkers,
     );
   }
 
@@ -347,6 +447,177 @@ class SupabasePlacesRepository implements PlacesRepository {
       ),
     );
     return path;
+  }
+
+  @override
+  Future<List<PlaceChallengeItem>> loadChallenges(String placeId) async {
+    try {
+      final rows = await client
+          .from('lugares_desafios_fotos')
+          .select('*')
+          .eq('id_lugar', placeId)
+          .order('orden', ascending: true);
+      return [
+        for (final row in rows)
+          PlaceChallengeItem(
+            id: row['id']?.toString(),
+            placeId: (row['id_lugar'] ?? placeId).toString(),
+            title: row['titulo'] as String? ?? 'Desafío de visita',
+            description: row['descripcion'] as String? ?? '',
+            hint: row['pista'] as String?,
+            referencePhotoPath: (row['foto_referencia_url'] ?? row['foto_url']) as String?,
+            tolerance: (row['tolerancia_coincidencia'] as num?)?.toDouble() ?? 0.80,
+            order: (row['orden'] as num?)?.toInt() ?? 1,
+            isAr: row['es_ar'] as bool? ?? true,
+            isActive: row['activo'] as bool? ?? true,
+          ),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  @override
+  Future<List<PlaceArMarkerItem>> loadArMarkers(String placeId) async {
+    try {
+      final rows = await client
+          .from('lugares_marcadores_ar')
+          .select('*')
+          .eq('id_lugar', placeId)
+          .order('orden', ascending: true);
+      return [
+        for (final row in rows)
+          PlaceArMarkerItem(
+            id: row['id']?.toString(),
+            placeId: (row['id_lugar'] ?? placeId).toString(),
+            title: row['titulo'] as String? ?? 'Marcador AR',
+            description: row['descripcion'] as String? ?? '',
+            referencePhotoPath: row['foto_referencia_url'] as String? ?? '',
+            audioPath: row['audio_url'] as String?,
+            tolerance: (row['tolerancia_coincidencia'] as num?)?.toDouble() ?? 0.80,
+            iconName: row['icono'] as String? ?? 'view_in_ar',
+            order: (row['orden'] as num?)?.toInt() ?? 1,
+            isActive: row['activo'] as bool? ?? true,
+          ),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  @override
+  Future<String> uploadChallengePhoto(
+    String placeId,
+    Uint8List bytes, {
+    String? fileName,
+  }) async {
+    final name = fileName ?? 'desafio_${DateTime.now().microsecondsSinceEpoch}.jpg';
+    final path = 'desafios/$placeId/$name';
+    await client.storage.from('propuestas_lugares').uploadBinary(
+      path,
+      bytes,
+      fileOptions: const FileOptions(
+        contentType: 'image/jpeg',
+        upsert: true,
+      ),
+    );
+    return path;
+  }
+
+  @override
+  Future<String> uploadArMarkerPhoto(
+    String placeId,
+    Uint8List bytes, {
+    String? fileName,
+  }) async {
+    final name = fileName ?? 'marcador_${DateTime.now().microsecondsSinceEpoch}.jpg';
+    final path = 'marcadores_ar/$placeId/$name';
+    await client.storage.from('propuestas_lugares').uploadBinary(
+      path,
+      bytes,
+      fileOptions: const FileOptions(
+        contentType: 'image/jpeg',
+        upsert: true,
+      ),
+    );
+    return path;
+  }
+
+  @override
+  Future<String> uploadArAudio(
+    String placeId,
+    Uint8List bytes, {
+    String? fileName,
+  }) async {
+    final name = fileName ?? 'audioguia_${DateTime.now().microsecondsSinceEpoch}.mp3';
+    final path = 'audios_ar/$placeId/$name';
+    await client.storage.from('propuestas_lugares').uploadBinary(
+      path,
+      bytes,
+      fileOptions: const FileOptions(
+        contentType: 'audio/mpeg',
+        upsert: true,
+      ),
+    );
+    return path;
+  }
+
+  @override
+  Future<void> saveChallenge(PlaceChallengeItem challenge) async {
+    final data = <String, dynamic>{
+      'id_lugar': challenge.placeId,
+      'titulo': challenge.title.trim(),
+      'descripcion': challenge.description.trim(),
+      'pista': challenge.hint?.trim().isEmpty == true ? null : challenge.hint?.trim(),
+      'foto_referencia_url': challenge.referencePhotoPath,
+      'es_ar': challenge.isAr,
+      'tolerancia_coincidencia': challenge.tolerance,
+      'orden': challenge.order,
+      'activo': challenge.isActive,
+      'es_desafio_visita': true,
+    };
+    if (challenge.id != null && challenge.id!.isNotEmpty) {
+      await client
+          .from('lugares_desafios_fotos')
+          .update(data)
+          .eq('id', challenge.id!);
+    } else {
+      await client.from('lugares_desafios_fotos').insert(data);
+    }
+  }
+
+  @override
+  Future<void> deleteChallenge(String challengeId) async {
+    await client.from('lugares_desafios_fotos').delete().eq('id', challengeId);
+  }
+
+  @override
+  Future<void> saveArMarker(PlaceArMarkerItem marker) async {
+    final data = <String, dynamic>{
+      'id_lugar': marker.placeId,
+      'titulo': marker.title.trim(),
+      'descripcion': marker.description.trim(),
+      'foto_referencia_url': marker.referencePhotoPath,
+      'audio_url': marker.audioPath?.trim().isEmpty == true ? null : marker.audioPath?.trim(),
+      'tolerancia_coincidencia': marker.tolerance,
+      'icono': marker.iconName,
+      'orden': marker.order,
+      'activo': marker.isActive,
+      'actualizado_en': DateTime.now().toIso8601String(),
+    };
+    if (marker.id != null && marker.id!.isNotEmpty) {
+      await client
+          .from('lugares_marcadores_ar')
+          .update(data)
+          .eq('id', marker.id!);
+    } else {
+      await client.from('lugares_marcadores_ar').insert(data);
+    }
+  }
+
+  @override
+  Future<void> deleteArMarker(String markerId) async {
+    await client.from('lugares_marcadores_ar').delete().eq('id', markerId);
   }
 
   @override

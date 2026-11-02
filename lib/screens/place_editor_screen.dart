@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:turistar_admin/data/places_repository.dart';
@@ -20,6 +21,91 @@ class PlaceEditorScreen extends StatefulWidget {
   State<PlaceEditorScreen> createState() => _PlaceEditorScreenState();
 }
 
+/// Borrador de un Desafío Fotográfico AR para comprobación de visita
+class _ChallengeDraft {
+  _ChallengeDraft({
+    this.id,
+    required this.title,
+    this.hint,
+    this.existingPhotoPath,
+    this.newPhotoBytes,
+    this.newPhotoFileName,
+    this.tolerance = 0.80,
+    this.order = 1,
+    this.isActive = true,
+  });
+
+  String? id;
+  String title;
+  String? hint;
+  String? existingPhotoPath;
+  Uint8List? newPhotoBytes;
+  String? newPhotoFileName;
+  double tolerance;
+  int order;
+  bool isActive;
+
+  bool get hasPhoto =>
+      newPhotoBytes != null ||
+      (existingPhotoPath != null && existingPhotoPath!.isNotEmpty);
+}
+
+/// Borrador de un Marcador AR Interactivo con Audioguía
+class _ArMarkerDraft {
+  _ArMarkerDraft({
+    this.id,
+    required this.title,
+    required this.description,
+    this.existingPhotoPath,
+    this.newPhotoBytes,
+    this.newPhotoFileName,
+    this.existingAudioPath,
+    this.newAudioBytes,
+    this.newAudioFileName,
+    this.manualAudioUrl,
+    this.tolerance = 0.80,
+    this.iconName = 'view_in_ar',
+    this.order = 1,
+    this.isActive = true,
+  });
+
+  String? id;
+  String title;
+  String description;
+  String? existingPhotoPath;
+  Uint8List? newPhotoBytes;
+  String? newPhotoFileName;
+  String? existingAudioPath;
+  Uint8List? newAudioBytes;
+  String? newAudioFileName;
+  String? manualAudioUrl;
+  double tolerance;
+  String iconName;
+  int order;
+  bool isActive;
+
+  bool get hasPhoto =>
+      newPhotoBytes != null ||
+      (existingPhotoPath != null && existingPhotoPath!.isNotEmpty);
+
+  bool get hasAudio =>
+      newAudioBytes != null ||
+      (existingAudioPath != null && existingAudioPath!.isNotEmpty) ||
+      (manualAudioUrl != null && manualAudioUrl!.trim().isNotEmpty);
+
+  String get audioDisplayLabel {
+    if (newAudioFileName != null) return newAudioFileName!;
+    if (manualAudioUrl != null && manualAudioUrl!.trim().isNotEmpty) {
+      return manualAudioUrl!.trim();
+    }
+    if (existingAudioPath != null && existingAudioPath!.isNotEmpty) {
+      final parts = existingAudioPath!.split('/');
+      return parts.isNotEmpty ? parts.last : 'audioguia.mp3';
+    }
+    return 'Sin audioguía';
+  }
+}
+
 class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
   final _formKey = GlobalKey<FormState>();
 
@@ -31,6 +117,14 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
   late final TextEditingController _expectedNfcController;
   late final TextEditingController _badgeTitleController;
   late final TextEditingController _badgeIconController;
+
+  // Lista de Desafíos Fotográficos AR para comprobación de visita (múltiples)
+  List<_ChallengeDraft> _challengeDrafts = [];
+  final List<String> _deletedChallengeIds = [];
+
+  // Lista de Marcadores y Puntos AR Interactivos con Audioguías (múltiples)
+  List<_ArMarkerDraft> _arMarkerDrafts = [];
+  final List<String> _deletedMarkerIds = [];
 
   int? _selectedCategoryId;
   String? _selectedDepartment;
@@ -127,17 +221,51 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
       final results = await Future.wait([
         widget.repository.loadCategories(),
         widget.repository.loadDepartments(),
+        widget.repository.loadChallenges(widget.place.id),
+        widget.repository.loadArMarkers(widget.place.id),
       ]);
       if (!mounted) return;
       final categories = results[0] as List<PlaceCategory>;
       final departments = results[1] as List<PlaceDepartment>;
+      final challenges = results[2] as List<PlaceChallengeItem>;
+      final arMarkers = results[3] as List<PlaceArMarkerItem>;
 
       setState(() {
         _categories = categories;
         _departments = departments;
         _loadingDependencies = false;
 
-        // Si la categoría seleccionada no existe o es nula, usar la primera si está disponible
+        // Cargar desafíos fotográficos de visita múltiples
+        _challengeDrafts = [
+          for (var i = 0; i < challenges.length; i++)
+            _ChallengeDraft(
+              id: challenges[i].id,
+              title: challenges[i].title,
+              hint: challenges[i].hint,
+              existingPhotoPath: challenges[i].referencePhotoPath,
+              tolerance: challenges[i].tolerance,
+              order: i + 1,
+              isActive: challenges[i].isActive,
+            ),
+        ];
+
+        // Cargar marcadores AR interactivos múltiples
+        _arMarkerDrafts = [
+          for (var i = 0; i < arMarkers.length; i++)
+            _ArMarkerDraft(
+              id: arMarkers[i].id,
+              title: arMarkers[i].title,
+              description: arMarkers[i].description,
+              existingPhotoPath: arMarkers[i].referencePhotoPath,
+              existingAudioPath: arMarkers[i].audioPath,
+              tolerance: arMarkers[i].tolerance,
+              iconName: arMarkers[i].iconName,
+              order: arMarkers[i].order,
+              isActive: arMarkers[i].isActive,
+            ),
+        ];
+
+        // Emparejar categoría
         if (categories.isNotEmpty) {
           final exists = categories.any((c) => c.id == _selectedCategoryId);
           if (!exists) {
@@ -152,7 +280,7 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
           }
         }
 
-        // Emparejar departamento usando la tabla de departamentos de Supabase
+        // Emparejar departamento
         if (departments.isNotEmpty) {
           PlaceDepartment? match;
           if (_selectedDepartmentCode != null) {
@@ -183,12 +311,13 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
       if (mounted) {
         setState(() {
           _loadingDependencies = false;
-          _error = 'No se pudieron cargar categorías y departamentos.';
+          _error = 'No se pudieron cargar los datos del sitio turístico.';
         });
       }
     }
   }
 
+  // --- Manejo de la foto principal del lugar ---
   Future<void> _pickImage(ImageSource source) async {
     try {
       final picker = ImagePicker();
@@ -233,6 +362,636 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
     });
   }
 
+  // =========================================================================
+  // --- DIÁLOGO Y GESTIÓN DE DESAFÍOS FOTOGRÁFICOS DE VISITA (MÚLTIPLES) ---
+  // =========================================================================
+  Future<void> _showChallengeDialog({_ChallengeDraft? existingDraft, int? index}) async {
+    final titleCtrl = TextEditingController(text: existingDraft?.title ?? '');
+    final hintCtrl = TextEditingController(text: existingDraft?.hint ?? '');
+
+    Uint8List? photoBytes = existingDraft?.newPhotoBytes;
+    String? photoFileName = existingDraft?.newPhotoFileName;
+    String? existingPhotoPath = existingDraft?.existingPhotoPath;
+
+    final dialogFormKey = GlobalKey<FormState>();
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            final hasPhoto = photoBytes != null ||
+                (existingPhotoPath?.isNotEmpty == true);
+
+            return AlertDialog(
+              title: Row(
+                children: [
+                  const Icon(Icons.camera_enhance_rounded, color: Colors.blue),
+                  const SizedBox(width: 8),
+                  Text(
+                    existingDraft == null
+                        ? 'Nuevo Desafío de Visita'
+                        : 'Editar Desafío de Visita',
+                    style: const TextStyle(fontSize: 18),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 520,
+                child: Form(
+                  key: dialogFormKey,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'El turista deberá encontrar este objeto en el sitio y enfocarlo con la cámara en la app TuriStar. El modelo AR comprobará la similitud (≥ 80%) para confirmar la visita.',
+                          style: TextStyle(fontSize: 12.5, color: Colors.grey),
+                        ),
+                        const SizedBox(height: 14),
+
+                        // Fotografía de referencia del objeto a buscar
+                        Text(
+                          'Fotografía de referencia del objeto a buscar *',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: 6),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Container(
+                            width: double.infinity,
+                            height: 160,
+                            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                            child: photoBytes != null
+                                ? Image.memory(
+                                    photoBytes!,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => const Center(
+                                      child: Icon(Icons.broken_image_outlined, size: 40),
+                                    ),
+                                  )
+                                : (existingPhotoPath?.isNotEmpty == true)
+                                    ? FutureBuilder<Uint8List>(
+                                        future: widget.repository.downloadImage(existingPhotoPath!),
+                                        builder: (ctx, snap) {
+                                          if (snap.connectionState != ConnectionState.done) {
+                                            return const Center(child: CircularProgressIndicator());
+                                          }
+                                          if (snap.hasError || snap.data == null) {
+                                            return const Center(child: Text('Foto no disponible'));
+                                          }
+                                          return Image.memory(
+                                            snap.data!,
+                                            fit: BoxFit.cover,
+                                            errorBuilder: (_, __, ___) => const Center(
+                                              child: Icon(Icons.broken_image_outlined, size: 40),
+                                            ),
+                                          );
+                                        },
+                                      )
+                                    : const Center(
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(Icons.add_a_photo_outlined, size: 36, color: Colors.grey),
+                                            SizedBox(height: 6),
+                                            Text(
+                                              'Foto requerida para el modelo AR (≥ 80% similitud)',
+                                              style: TextStyle(fontSize: 12),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                final picker = ImagePicker();
+                                final picked = await picker.pickImage(
+                                  source: ImageSource.gallery,
+                                  maxWidth: 1920,
+                                  maxHeight: 1200,
+                                  imageQuality: 85,
+                                );
+                                if (picked == null) return;
+                                final b = await picked.readAsBytes();
+                                setDialogState(() {
+                                  photoBytes = b;
+                                  photoFileName = picked.name;
+                                });
+                              },
+                              icon: const Icon(Icons.photo_library_outlined, size: 16),
+                              label: const Text('Subir foto'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                final picker = ImagePicker();
+                                final picked = await picker.pickImage(
+                                  source: ImageSource.camera,
+                                  maxWidth: 1920,
+                                  maxHeight: 1200,
+                                  imageQuality: 85,
+                                );
+                                if (picked == null) return;
+                                final b = await picked.readAsBytes();
+                                setDialogState(() {
+                                  photoBytes = b;
+                                  photoFileName = picked.name;
+                                });
+                              },
+                              icon: const Icon(Icons.camera_alt_outlined, size: 16),
+                              label: const Text('Tomar foto'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+
+                        // Nombre / Título del objeto a buscar
+                        TextFormField(
+                          controller: titleCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Nombre del objeto o elemento a buscar *',
+                            hintText: 'Ej. Fachada principal, Placa de bronce, Mural histórico',
+                            prefixIcon: Icon(Icons.search_rounded),
+                          ),
+                          validator: (v) {
+                            if (v == null || v.trim().isEmpty) {
+                              return 'Ingresa el nombre del objeto a buscar';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 12),
+
+                        // Pista de ubicación opcional
+                        TextFormField(
+                          controller: hintCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Pista de ubicación para el visitante (opcional)',
+                            hintText: 'Ej. Ubicado cerca de la entrada norte o junto a la fuente',
+                            prefixIcon: Icon(Icons.lightbulb_outline_rounded),
+                            helperText: 'Guía al turista a encontrar el objeto en el sitio',
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+
+                        // Badge de detección AR
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: Colors.green.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Colors.green.withValues(alpha: 0.3)),
+                          ),
+                          child: const Row(
+                            children: [
+                              Icon(Icons.auto_awesome_rounded, size: 18, color: Colors.green),
+                              SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Detección AR calibrada con tolerancia del 80% (reconoce el objeto desde múltiples ángulos y escalas sin silueteado manual).',
+                                  style: TextStyle(fontSize: 11.5, color: Colors.green),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    if (!dialogFormKey.currentState!.validate()) return;
+                    if (!hasPhoto) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          backgroundColor: Colors.red,
+                          content: Text('Debes subir o tomar la fotografía de referencia del objeto a buscar.'),
+                        ),
+                      );
+                      return;
+                    }
+
+                    final draft = _ChallengeDraft(
+                      id: existingDraft?.id,
+                      title: titleCtrl.text.trim(),
+                      hint: hintCtrl.text.trim().isEmpty ? null : hintCtrl.text.trim(),
+                      existingPhotoPath: existingPhotoPath,
+                      newPhotoBytes: photoBytes,
+                      newPhotoFileName: photoFileName,
+                      tolerance: 0.80,
+                      order: existingDraft?.order ?? (_challengeDrafts.length + 1),
+                      isActive: true,
+                    );
+
+                    setState(() {
+                      if (index != null && index >= 0 && index < _challengeDrafts.length) {
+                        _challengeDrafts[index] = draft;
+                      } else {
+                        _challengeDrafts.add(draft);
+                      }
+                    });
+                    Navigator.of(ctx).pop();
+                  },
+                  child: const Text('Guardar Desafío'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _removeChallenge(int index) {
+    setState(() {
+      final removed = _challengeDrafts.removeAt(index);
+      if (removed.id != null && removed.id!.isNotEmpty) {
+        _deletedChallengeIds.add(removed.id!);
+      }
+    });
+  }
+
+  // =========================================================================
+  // --- DIÁLOGO Y GESTIÓN DE MARCADORES AR INTERACTIVOS Y AUDIOGUÍAS ---
+  // =========================================================================
+  Future<void> _showArMarkerDialog({_ArMarkerDraft? existingDraft, int? index}) async {
+    final titleCtrl = TextEditingController(text: existingDraft?.title ?? '');
+    final descCtrl = TextEditingController(text: existingDraft?.description ?? '');
+    final audioUrlCtrl = TextEditingController(text: existingDraft?.manualAudioUrl ?? '');
+
+    Uint8List? photoBytes = existingDraft?.newPhotoBytes;
+    String? photoFileName = existingDraft?.newPhotoFileName;
+    String? existingPhotoPath = existingDraft?.existingPhotoPath;
+
+    Uint8List? audioBytes = existingDraft?.newAudioBytes;
+    String? audioFileName = existingDraft?.newAudioFileName;
+    String? existingAudioPath = existingDraft?.existingAudioPath;
+
+    final dialogFormKey = GlobalKey<FormState>();
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            final hasPhoto = photoBytes != null ||
+                (existingPhotoPath?.isNotEmpty == true);
+            final hasAudio = audioBytes != null ||
+                (existingAudioPath?.isNotEmpty == true) ||
+                audioUrlCtrl.text.trim().isNotEmpty;
+
+            String audioLabel = 'Sin audioguía';
+            if (audioFileName != null) {
+              audioLabel = audioFileName!;
+            } else if (audioUrlCtrl.text.trim().isNotEmpty) {
+              audioLabel = 'Enlace web configurado';
+            } else if (existingAudioPath?.isNotEmpty == true) {
+              final parts = existingAudioPath!.split('/');
+              audioLabel = parts.isNotEmpty ? parts.last : 'audioguia.mp3';
+            }
+
+            return AlertDialog(
+              title: Row(
+                children: [
+                  const Icon(Icons.view_in_ar_rounded, color: Colors.deepOrange),
+                  const SizedBox(width: 8),
+                  Text(
+                    existingDraft == null ? 'Nuevo Marcador AR' : 'Editar Marcador AR',
+                    style: const TextStyle(fontSize: 18),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 520,
+                child: Form(
+                  key: dialogFormKey,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'El modelo de AR detectará este objeto o monumento cuando el usuario lo enfoque con la cámara y desplegará la información o reproducirá la audioguía.',
+                          style: TextStyle(fontSize: 12.5, color: Colors.grey),
+                        ),
+                        const SizedBox(height: 14),
+
+                        // Fotografía de referencia del marcador AR
+                        Text(
+                          'Fotografía de referencia del objeto *',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: 6),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Container(
+                            width: double.infinity,
+                            height: 160,
+                            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                            child: photoBytes != null
+                                ? Image.memory(
+                                    photoBytes!,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => const Center(
+                                      child: Icon(Icons.broken_image_outlined, size: 40),
+                                    ),
+                                  )
+                                : (existingPhotoPath?.isNotEmpty == true)
+                                    ? FutureBuilder<Uint8List>(
+                                        future: widget.repository.downloadImage(existingPhotoPath!),
+                                        builder: (ctx, snap) {
+                                          if (snap.connectionState != ConnectionState.done) {
+                                            return const Center(child: CircularProgressIndicator());
+                                          }
+                                          if (snap.hasError || snap.data == null) {
+                                            return const Center(child: Text('Foto no disponible'));
+                                          }
+                                          return Image.memory(
+                                            snap.data!,
+                                            fit: BoxFit.cover,
+                                            errorBuilder: (_, __, ___) => const Center(
+                                              child: Icon(Icons.broken_image_outlined, size: 40),
+                                            ),
+                                          );
+                                        },
+                                      )
+                                    : const Center(
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(Icons.add_a_photo_outlined, size: 36, color: Colors.grey),
+                                            SizedBox(height: 6),
+                                            Text('Foto requerida para el modelo AR (≥ 80% similitud)', style: TextStyle(fontSize: 12)),
+                                          ],
+                                        ),
+                                      ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                final picker = ImagePicker();
+                                final picked = await picker.pickImage(
+                                  source: ImageSource.gallery,
+                                  maxWidth: 1920,
+                                  maxHeight: 1200,
+                                  imageQuality: 85,
+                                );
+                                if (picked == null) return;
+                                final b = await picked.readAsBytes();
+                                setDialogState(() {
+                                  photoBytes = b;
+                                  photoFileName = picked.name;
+                                });
+                              },
+                              icon: const Icon(Icons.photo_library_outlined, size: 16),
+                              label: const Text('Subir foto'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                final picker = ImagePicker();
+                                final picked = await picker.pickImage(
+                                  source: ImageSource.camera,
+                                  maxWidth: 1920,
+                                  maxHeight: 1200,
+                                  imageQuality: 85,
+                                );
+                                if (picked == null) return;
+                                final b = await picked.readAsBytes();
+                                setDialogState(() {
+                                  photoBytes = b;
+                                  photoFileName = picked.name;
+                                });
+                              },
+                              icon: const Icon(Icons.camera_alt_outlined, size: 16),
+                              label: const Text('Tomar foto'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+
+                        // Título del monumento / objeto
+                        TextFormField(
+                          controller: titleCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Nombre del monumento u objeto *',
+                            hintText: 'Ej. Monumento a la Paz, Busto Conmemorativo',
+                            prefixIcon: Icon(Icons.title_rounded),
+                          ),
+                          validator: (v) {
+                            if (v == null || v.trim().isEmpty) {
+                              return 'Ingresa el nombre del objeto';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 12),
+
+                        // Texto explicativo / Leyenda AR
+                        TextFormField(
+                          controller: descCtrl,
+                          maxLines: 3,
+                          maxLength: 800,
+                          decoration: const InputDecoration(
+                            labelText: 'Texto explicativo / Leyenda AR *',
+                            helperText: 'Información histórica o cultural que se mostrará al enfocarlo',
+                            alignLabelWithHint: true,
+                          ),
+                          validator: (v) {
+                            if (v == null || v.trim().isEmpty) {
+                              return 'Ingresa el texto informativo para el turista';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 10),
+
+                        // Audioguía MP3 opcional
+                        Text(
+                          'Audioguía en audio (Opcional)',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Se reproducirá automáticamente o al pulsar "Escuchar Audioguía" en la app móvil.',
+                          style: TextStyle(fontSize: 12, color: Colors.grey),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                try {
+                                  const typeGroup = XTypeGroup(
+                                    label: 'Audio MP3',
+                                    extensions: <String>['mp3', 'wav', 'm4a', 'aac', 'ogg'],
+                                  );
+                                  final file = await FileSelectorPlatform.instance.openFile(
+                                    acceptedTypeGroups: const <XTypeGroup>[typeGroup],
+                                  );
+                                  if (file != null) {
+                                    final b = await file.readAsBytes();
+                                    setDialogState(() {
+                                      audioBytes = b;
+                                      audioFileName = file.name;
+                                    });
+                                  }
+                                } catch (e) {
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('No se pudo seleccionar el archivo: $e')),
+                                    );
+                                  }
+                                }
+                              },
+                              icon: const Icon(Icons.audio_file_outlined, size: 18),
+                              label: Text(hasAudio ? 'Cambiar archivo MP3' : 'Cargar archivo MP3'),
+                            ),
+                            if (hasAudio) ...[
+                              const SizedBox(width: 8),
+                              IconButton(
+                                tooltip: 'Quitar audio',
+                                onPressed: () {
+                                  setDialogState(() {
+                                    audioBytes = null;
+                                    audioFileName = null;
+                                    existingAudioPath = null;
+                                    audioUrlCtrl.clear();
+                                  });
+                                },
+                                icon: const Icon(Icons.close_rounded, size: 18, color: Colors.red),
+                              ),
+                            ],
+                          ],
+                        ),
+                        if (hasAudio) ...[
+                          const SizedBox(height: 4),
+                          Chip(
+                            avatar: const Icon(Icons.headphones_rounded, size: 16),
+                            label: Text(audioLabel, style: const TextStyle(fontSize: 12)),
+                          ),
+                        ],
+                        const SizedBox(height: 8),
+                        TextFormField(
+                          controller: audioUrlCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'O ingresa enlace/URL web directa del audio (opcional)',
+                            hintText: 'https://ejemplo.com/audioguia.mp3',
+                            prefixIcon: Icon(Icons.link_rounded),
+                          ),
+                          onChanged: (_) => setDialogState(() {}),
+                        ),
+                        const SizedBox(height: 12),
+
+                        // Indicador de calibración AR
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: Colors.blue.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Colors.blue.withValues(alpha: 0.3)),
+                          ),
+                          child: const Row(
+                            children: [
+                              Icon(Icons.auto_awesome_rounded, size: 18, color: Colors.blue),
+                              SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Detección AR calibrada con tolerancia del 80% (reconoce el objeto desde múltiples ángulos y escalas).',
+                                  style: TextStyle(fontSize: 11.5, color: Colors.blue),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    if (!dialogFormKey.currentState!.validate()) return;
+                    if (!hasPhoto) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          backgroundColor: Colors.red,
+                          content: Text('Debes subir o tomar la fotografía de referencia del marcador AR.'),
+                        ),
+                      );
+                      return;
+                    }
+
+                    final draft = _ArMarkerDraft(
+                      id: existingDraft?.id,
+                      title: titleCtrl.text.trim(),
+                      description: descCtrl.text.trim(),
+                      existingPhotoPath: existingPhotoPath,
+                      newPhotoBytes: photoBytes,
+                      newPhotoFileName: photoFileName,
+                      existingAudioPath: existingAudioPath,
+                      newAudioBytes: audioBytes,
+                      newAudioFileName: audioFileName,
+                      manualAudioUrl: audioUrlCtrl.text.trim().isEmpty ? null : audioUrlCtrl.text.trim(),
+                      tolerance: 0.80,
+                      order: existingDraft?.order ?? (_arMarkerDrafts.length + 1),
+                      isActive: true,
+                    );
+
+                    setState(() {
+                      if (index != null && index >= 0 && index < _arMarkerDrafts.length) {
+                        _arMarkerDrafts[index] = draft;
+                      } else {
+                        _arMarkerDrafts.add(draft);
+                      }
+                    });
+                    Navigator.of(ctx).pop();
+                  },
+                  child: const Text('Guardar Marcador'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _removeArMarker(int index) {
+    setState(() {
+      final removed = _arMarkerDrafts.removeAt(index);
+      if (removed.id != null && removed.id!.isNotEmpty) {
+        _deletedMarkerIds.add(removed.id!);
+      }
+    });
+  }
+
+  // =========================================================================
+  // --- GUARDADO PRINCIPAL DE LA PANTALLA ---
+  // =========================================================================
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     if (_selectedCategoryId == null) {
@@ -242,12 +1001,39 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
       return;
     }
 
+    // Validación obligatoria: si se activa verificación por fotografía, se debe tener al menos un desafío
+    if (_requiresPhoto) {
+      if (_challengeDrafts.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: Color(0xFFC62828),
+            duration: Duration(seconds: 4),
+            content: Text(
+              'La verificación por fotografía requiere que registres al menos un desafío con su foto de referencia.',
+            ),
+          ),
+        );
+        return;
+      }
+      final hasMissingPhoto = _challengeDrafts.any((c) => !c.hasPhoto);
+      if (hasMissingPhoto) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: Color(0xFFC62828),
+            content: Text('Todos los desafíos deben tener su fotografía de referencia cargada.'),
+          ),
+        );
+        return;
+      }
+    }
+
     setState(() {
       _saving = true;
       _error = null;
     });
 
     try {
+      // 1. Imagen principal del sitio turístico
       List<PlaceImage>? updatedImages;
       if (_newImageBytes != null) {
         final path = await widget.repository.uploadImage(
@@ -264,6 +1050,7 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
           ? int.tryParse(_gpsRadiusController.text.trim()) ?? 300
           : null;
 
+      // 2. Actualizar datos base del lugar
       await widget.repository.updatePlace(
         id: widget.place.id,
         name: _nameController.text.trim(),
@@ -287,6 +1074,89 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
             : _badgeTitleController.text.trim(),
         images: updatedImages,
       );
+
+      // 3. Eliminar desafíos de visita descartados
+      for (final id in _deletedChallengeIds) {
+        await widget.repository.deleteChallenge(id);
+      }
+
+      // 4. Guardar o actualizar todos los desafíos fotográficos AR
+      if (_requiresPhoto) {
+        for (var i = 0; i < _challengeDrafts.length; i++) {
+          final draft = _challengeDrafts[i];
+          String? challengePhotoPath = draft.existingPhotoPath;
+          if (draft.newPhotoBytes != null) {
+            challengePhotoPath = await widget.repository.uploadChallengePhoto(
+              widget.place.id,
+              draft.newPhotoBytes!,
+              fileName: draft.newPhotoFileName,
+            );
+          }
+
+          if (challengePhotoPath != null && challengePhotoPath.isNotEmpty) {
+            await widget.repository.saveChallenge(
+              PlaceChallengeItem(
+                id: draft.id,
+                placeId: widget.place.id,
+                title: draft.title,
+                description: 'Encuentra y enfoca este objeto con la cámara AR para validar tu visita.',
+                hint: draft.hint?.trim().isEmpty == true ? null : draft.hint?.trim(),
+                referencePhotoPath: challengePhotoPath,
+                tolerance: draft.tolerance,
+                order: i + 1,
+                isAr: true,
+                isActive: true,
+              ),
+            );
+          }
+        }
+      }
+
+      // 5. Eliminar marcadores AR descartados
+      for (final id in _deletedMarkerIds) {
+        await widget.repository.deleteArMarker(id);
+      }
+
+      // 6. Guardar o actualizar Marcadores AR interactivos (con foto, texto y audioguías MP3)
+      for (var i = 0; i < _arMarkerDrafts.length; i++) {
+        final draft = _arMarkerDrafts[i];
+        String? photoPath = draft.existingPhotoPath;
+        if (draft.newPhotoBytes != null) {
+          photoPath = await widget.repository.uploadArMarkerPhoto(
+            widget.place.id,
+            draft.newPhotoBytes!,
+            fileName: draft.newPhotoFileName,
+          );
+        }
+
+        String? audioPath = draft.existingAudioPath;
+        if (draft.newAudioBytes != null) {
+          audioPath = await widget.repository.uploadArAudio(
+            widget.place.id,
+            draft.newAudioBytes!,
+            fileName: draft.newAudioFileName,
+          );
+        } else if (draft.manualAudioUrl != null && draft.manualAudioUrl!.isNotEmpty) {
+          audioPath = draft.manualAudioUrl;
+        }
+
+        if (photoPath != null && photoPath.isNotEmpty) {
+          await widget.repository.saveArMarker(
+            PlaceArMarkerItem(
+              id: draft.id,
+              placeId: widget.place.id,
+              title: draft.title,
+              description: draft.description,
+              referencePhotoPath: photoPath,
+              audioPath: audioPath,
+              tolerance: draft.tolerance,
+              iconName: draft.iconName,
+              order: i + 1,
+              isActive: draft.isActive,
+            ),
+          );
+        }
+      }
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -363,7 +1233,7 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
                     const SizedBox(height: 14),
                   ],
 
-                  // Sección: Fotografía
+                  // Sección: Fotografía Principal
                   _buildPhotoSection(),
                   const SizedBox(height: 18),
 
@@ -371,8 +1241,12 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
                   _buildBasicInfoSection(),
                   const SizedBox(height: 18),
 
-                  // Sección: Validaciones de Visita
+                  // Sección: Validaciones de Visita (incluye Foto y Desafíos AR múltiples)
                   _buildVisitValidationsSection(),
+                  const SizedBox(height: 18),
+
+                  // Sección: Marcadores AR Interactivos y Audioguías (Puntos AR)
+                  _buildArMarkersSection(),
                   const SizedBox(height: 18),
 
                   // Sección: Insignia de Recompensa
@@ -407,6 +1281,7 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
     );
   }
 
+  // --- Widget: Sección Foto Principal ---
   Widget _buildPhotoSection() {
     final hasNewPhoto = _newImageBytes != null;
     final hasExistingPhoto =
@@ -436,7 +1311,6 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
             ),
             const SizedBox(height: 14),
 
-            // Vista previa de la foto
             ClipRRect(
               borderRadius: BorderRadius.circular(12),
               child: Container(
@@ -454,11 +1328,8 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
                           _existingStoragePath!,
                         ),
                         builder: (context, snapshot) {
-                          if (snapshot.connectionState !=
-                              ConnectionState.done) {
-                            return const Center(
-                              child: CircularProgressIndicator(),
-                            );
+                          if (snapshot.connectionState != ConnectionState.done) {
+                            return const Center(child: CircularProgressIndicator());
                           }
                           if (snapshot.hasError || snapshot.data == null) {
                             return const Center(
@@ -475,6 +1346,9 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
                           return Image.memory(
                             snapshot.data!,
                             fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => const Center(
+                              child: Icon(Icons.broken_image_outlined, size: 40),
+                            ),
                           );
                         },
                       )
@@ -492,7 +1366,6 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
             ),
             const SizedBox(height: 12),
 
-            // Botones de acción para fotografía
             Wrap(
               spacing: 10,
               runSpacing: 8,
@@ -526,6 +1399,7 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
     );
   }
 
+  // --- Widget: Sección Información Básica ---
   Widget _buildBasicInfoSection() {
     return Card(
       child: Padding(
@@ -583,13 +1457,12 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Departamento desde la tabla Supabase 'departamentos'
+            // Departamento
             DropdownButtonFormField<String>(
               initialValue: _selectedDepartment,
               decoration: const InputDecoration(
                 labelText: 'Departamento',
                 prefixIcon: Icon(Icons.map_outlined),
-                helperText: 'Cargado directamente desde la tabla departamentos de Supabase',
               ),
               items: [
                 for (final dept in _departments ?? <PlaceDepartment>[])
@@ -637,6 +1510,7 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
     );
   }
 
+  // --- Widget: Validaciones de Visita ---
   Widget _buildVisitValidationsSection() {
     return Card(
       child: Padding(
@@ -656,7 +1530,7 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
             ),
             const SizedBox(height: 6),
             const Text(
-              'Configura qué métodos y requisitos debe cumplir el usuario para confirmar y validar su visita en el sitio:',
+              'Configura los requisitos que el usuario debe cumplir para comprobar físicamente su visita:',
               style: TextStyle(fontSize: 13, color: Colors.grey),
             ),
             const SizedBox(height: 14),
@@ -669,7 +1543,7 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
                 style: TextStyle(fontWeight: FontWeight.w600),
               ),
               subtitle: const Text(
-                'Requiere que el dispositivo del turista esté físicamente en el sitio dentro del radio.',
+                'Requiere que el dispositivo del turista esté físicamente dentro del radio de tolerancia.',
                 style: TextStyle(fontSize: 12),
               ),
               secondary: const Icon(Icons.gps_fixed_rounded),
@@ -679,28 +1553,22 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
             if (_requiresGps) ...[
               Padding(
                 padding: const EdgeInsets.only(left: 48, right: 16, bottom: 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextFormField(
-                        controller: _gpsRadiusController,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Radio de tolerancia GPS',
-                          suffixText: 'metros',
-                          helperText: 'Distancia permitida (ej. 300 m)',
-                        ),
-                        validator: (val) {
-                          if (!_requiresGps) return null;
-                          final parsed = int.tryParse(val?.trim() ?? '');
-                          if (parsed == null || parsed < 20 || parsed > 5000) {
-                            return 'Debe ser entre 20 y 5000 metros';
-                          }
-                          return null;
-                        },
-                      ),
-                    ),
-                  ],
+                child: TextFormField(
+                  controller: _gpsRadiusController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Radio de tolerancia GPS',
+                    suffixText: 'metros',
+                    helperText: 'Distancia permitida (ej. 300 m)',
+                  ),
+                  validator: (val) {
+                    if (!_requiresGps) return null;
+                    final parsed = int.tryParse(val?.trim() ?? '');
+                    if (parsed == null || parsed < 20 || parsed > 5000) {
+                      return 'Debe ser entre 20 y 5000 metros';
+                    }
+                    return null;
+                  },
                 ),
               ),
             ],
@@ -760,21 +1628,26 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
             ],
             const Divider(),
 
-            // 3. Verificación Fotografía
+            // 3. Verificación Fotografía (Desafíos AR de búsqueda de objetos)
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text(
-                'Verificación por Fotografía',
+                'Verificación por Fotografía (Detección AR)',
                 style: TextStyle(fontWeight: FontWeight.w600),
               ),
               subtitle: const Text(
-                'El turista debe tomarse una foto o capturar el lugar en tiempo real como evidencia.',
+                'El turista debe buscar y enfocar con la cámara los objetos registrados para que el modelo AR confirme la visita.',
                 style: TextStyle(fontSize: 12),
               ),
               secondary: const Icon(Icons.camera_alt_outlined),
               value: _requiresPhoto,
               onChanged: (val) => setState(() => _requiresPhoto = val),
             ),
+            if (_requiresPhoto) ...[
+              const SizedBox(height: 8),
+              _buildChallengePhotoRequirementCard(),
+              const SizedBox(height: 8),
+            ],
             const Divider(),
 
             // 4. Verificación NFC
@@ -835,6 +1708,400 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
     );
   }
 
+  // --- Widget: Tarjeta de Desafíos Fotográficos de Visita (Múltiples) ---
+  Widget _buildChallengePhotoRequirementCard() {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: _challengeDrafts.isNotEmpty
+              ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.5)
+              : Theme.of(context).colorScheme.error,
+          width: 1.5,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.camera_enhance_rounded,
+                color: Theme.of(context).colorScheme.primary,
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Desafíos Fotográficos de Visita (${_challengeDrafts.length}) *',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Registra los objetos o monumentos que los turistas deberán buscar y enfocar con la cámara AR en la app de TuriStar para validar su visita al sitio (similitud ≥ 80%).',
+            style: TextStyle(fontSize: 12, color: Colors.black87),
+          ),
+          const SizedBox(height: 12),
+
+          if (_challengeDrafts.isEmpty) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.errorContainer.withValues(alpha: 0.3),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Theme.of(context).colorScheme.error.withValues(alpha: 0.4)),
+              ),
+              child: Column(
+                children: [
+                  Icon(
+                    Icons.add_a_photo_outlined,
+                    size: 40,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'No hay desafíos fotográficos registrados',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
+                  const SizedBox(height: 2),
+                  const Text(
+                    'Debes agregar al menos un objeto con su fotografía para activar este requisito.',
+                    style: TextStyle(fontSize: 11.5, color: Colors.black54),
+                  ),
+                ],
+              ),
+            ),
+          ] else ...[
+            for (var i = 0; i < _challengeDrafts.length; i++) ...[
+              _buildChallengeItemCard(_challengeDrafts[i], i),
+              const SizedBox(height: 8),
+            ],
+          ],
+
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () => _showChallengeDialog(),
+            icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
+            label: Text(_challengeDrafts.isEmpty
+                ? 'Agregar primer Desafío Fotográfico *'
+                : 'Agregar otro Desafío Fotográfico'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // --- Widget: Tarjeta individual de un Desafío en la lista ---
+  Widget _buildChallengeItemCard(_ChallengeDraft draft, int index) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.grey.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              width: 56,
+              height: 56,
+              color: Colors.grey.shade300,
+              child: draft.newPhotoBytes != null
+                  ? Image.memory(
+                      draft.newPhotoBytes!,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const Center(
+                        child: Icon(Icons.broken_image_outlined, size: 24),
+                      ),
+                    )
+                  : (draft.existingPhotoPath?.isNotEmpty == true)
+                      ? FutureBuilder<Uint8List>(
+                          future: widget.repository.downloadImage(draft.existingPhotoPath!),
+                          builder: (ctx, snap) {
+                            if (snap.connectionState != ConnectionState.done) {
+                              return const Center(child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)));
+                            }
+                            if (snap.hasError || snap.data == null) {
+                              return const Icon(Icons.broken_image, size: 24);
+                            }
+                            return Image.memory(
+                              snap.data!,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => const Center(
+                                child: Icon(Icons.broken_image_outlined, size: 24),
+                              ),
+                            );
+                          },
+                        )
+                      : const Icon(Icons.image_not_supported, size: 24),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        draft.title,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.green.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: const Text(
+                        'AR 80%',
+                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.green),
+                      ),
+                    ),
+                  ],
+                ),
+                if (draft.hint != null && draft.hint!.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    '💡 ${draft.hint}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11.5, color: Colors.black54),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          IconButton(
+            icon: const Icon(Icons.edit_outlined, size: 18),
+            tooltip: 'Editar desafío',
+            onPressed: () => _showChallengeDialog(existingDraft: draft, index: index),
+          ),
+          IconButton(
+            icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Colors.red),
+            tooltip: 'Eliminar desafío',
+            onPressed: () => _removeChallenge(index),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // --- Widget: Sección de Marcadores AR Interactivos y Audioguías ---
+  Widget _buildArMarkersSection() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.view_in_ar_rounded, color: Colors.deepOrange),
+                const SizedBox(width: 8),
+                Text(
+                  'Marcadores AR y Audioguías (Puntos AR)',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Registra monumentos, esculturas, placas o puntos emblemáticos para que la cámara AR los reconozca al apuntarlos. Al detectarlos, mostrará el texto informativo y/o reproducirá la audioguía MP3 subida al portal.',
+              style: TextStyle(fontSize: 13, color: Colors.grey),
+            ),
+            const SizedBox(height: 14),
+
+            if (_arMarkerDrafts.isEmpty) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.grey.withValues(alpha: 0.2)),
+                ),
+                child: const Column(
+                  children: [
+                    Icon(Icons.view_in_ar_outlined, size: 40, color: Colors.grey),
+                    SizedBox(height: 8),
+                    Text(
+                      'No hay marcadores AR interactivos registrados',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                    ),
+                    SizedBox(height: 4),
+                    Text(
+                      'Puedes agregar tantos marcadores como desees para enriquecer la experiencia de los turistas.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                  ],
+                ),
+              ),
+            ] else ...[
+              for (var i = 0; i < _arMarkerDrafts.length; i++) ...[
+                _buildArMarkerCard(_arMarkerDrafts[i], i),
+                const SizedBox(height: 10),
+              ],
+            ],
+
+            const SizedBox(height: 14),
+            OutlinedButton.icon(
+              onPressed: () => _showArMarkerDialog(),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Agregar Marcador AR interactivo'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // --- Widget: Tarjeta individual de un Marcador AR registrado ---
+  Widget _buildArMarkerCard(_ArMarkerDraft draft, int index) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.grey.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Miniatura de la foto
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              width: 64,
+              height: 64,
+              color: Colors.grey.shade300,
+              child: draft.newPhotoBytes != null
+                  ? Image.memory(
+                      draft.newPhotoBytes!,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const Center(
+                        child: Icon(Icons.broken_image_outlined, size: 24),
+                      ),
+                    )
+                  : (draft.existingPhotoPath?.isNotEmpty == true)
+                      ? FutureBuilder<Uint8List>(
+                          future: widget.repository.downloadImage(draft.existingPhotoPath!),
+                          builder: (ctx, snap) {
+                            if (snap.connectionState != ConnectionState.done) {
+                              return const Center(child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)));
+                            }
+                            if (snap.hasError || snap.data == null) {
+                              return const Icon(Icons.broken_image, size: 24);
+                            }
+                            return Image.memory(
+                              snap.data!,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => const Center(
+                                child: Icon(Icons.broken_image_outlined, size: 24),
+                              ),
+                            );
+                          },
+                        )
+                      : const Icon(Icons.image_not_supported, size: 24),
+            ),
+          ),
+          const SizedBox(width: 12),
+
+          // Información del marcador
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        draft.title,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.deepOrange.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: const Text(
+                        'AR 80%',
+                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.deepOrange),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  draft.description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: Colors.black87),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Icon(
+                      draft.hasAudio ? Icons.headphones_rounded : Icons.volume_off_rounded,
+                      size: 14,
+                      color: draft.hasAudio ? Colors.blue : Colors.grey,
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        draft.audioDisplayLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: draft.hasAudio ? Colors.blue.shade800 : Colors.grey,
+                          fontWeight: draft.hasAudio ? FontWeight.w600 : FontWeight.normal,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+
+          // Botones de acción
+          Column(
+            children: [
+              IconButton(
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                tooltip: 'Editar marcador',
+                onPressed: () => _showArMarkerDialog(existingDraft: draft, index: index),
+              ),
+              IconButton(
+                icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Colors.red),
+                tooltip: 'Eliminar marcador',
+                onPressed: () => _removeArMarker(index),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // --- Widget: Insignia de Recompensa ---
   Widget _buildBadgeSection() {
     return Card(
       child: Padding(
@@ -893,7 +2160,6 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
             ),
             const SizedBox(height: 8),
 
-            // Selector de sugerencias rápidas
             Wrap(
               spacing: 8,
               runSpacing: 8,

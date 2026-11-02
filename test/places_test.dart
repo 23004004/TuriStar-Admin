@@ -105,6 +105,10 @@ void main() {
               ? '[{"id":"admin","nombre_completo":"Ana","email":"ana@example.com"}]'
               : path.endsWith('/lugares_imagenes')
               ? '[]'
+              : path.endsWith('/lugares_desafios_fotos')
+              ? '[]'
+              : path.endsWith('/lugares_marcadores_ar')
+              ? '[]'
               : path.endsWith('/rpc/establecer_publicacion_lugar')
               ? ''
               : throw StateError('Consulta inesperada: $path');
@@ -368,8 +372,61 @@ class _FakePlacesRepository implements PlacesRepository {
   ];
 
   @override
-  Future<Uint8List> downloadImage(String path) async =>
-      Uint8List.fromList([0, 1, 2, 3]);
+  Future<Uint8List> downloadImage(String path) async => Uint8List.fromList([
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+    0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137,
+    0, 0, 0, 11, 73, 68, 65, 84, 120, 156, 99, 96, 0, 0, 0, 2,
+    0, 1, 229, 39, 222, 250, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+  ]);
+
+  @override
+  Future<List<PlaceChallengeItem>> loadChallenges(String placeId) async => [
+    const PlaceChallengeItem(
+      id: 'chal-1',
+      placeId: 'place',
+      title: 'Monumento del Parque',
+      referencePhotoPath: 'desafios/place/monumento.jpg',
+    ),
+  ];
+
+  @override
+  Future<List<PlaceArMarkerItem>> loadArMarkers(String placeId) async => const [];
+
+  @override
+  Future<String> uploadChallengePhoto(
+    String placeId,
+    Uint8List bytes, {
+    String? fileName,
+  }) async =>
+      'desafios/$placeId/${fileName ?? "chal.jpg"}';
+
+  @override
+  Future<String> uploadArMarkerPhoto(
+    String placeId,
+    Uint8List bytes, {
+    String? fileName,
+  }) async =>
+      'marcadores_ar/$placeId/${fileName ?? "marker.jpg"}';
+
+  @override
+  Future<String> uploadArAudio(
+    String placeId,
+    Uint8List bytes, {
+    String? fileName,
+  }) async =>
+      'audios_ar/$placeId/${fileName ?? "audio.mp3"}';
+
+  @override
+  Future<void> saveChallenge(PlaceChallengeItem challenge) async {}
+
+  @override
+  Future<void> deleteChallenge(String challengeId) async {}
+
+  @override
+  Future<void> saveArMarker(PlaceArMarkerItem marker) async {}
+
+  @override
+  Future<void> deleteArMarker(String markerId) async {}
 
   @override
   Future<String> uploadImage(
