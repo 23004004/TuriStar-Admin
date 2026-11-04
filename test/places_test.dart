@@ -420,6 +420,9 @@ class _FakePlacesRepository implements PlacesRepository {
   Future<void> saveChallenge(PlaceChallengeItem challenge) async {}
 
   @override
+  Future<void> deleteStorageFiles(List<String> paths) async {}
+
+  @override
   Future<void> deleteChallenge(String challengeId) async {}
 
   @override

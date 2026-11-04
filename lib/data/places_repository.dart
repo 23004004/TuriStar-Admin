@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:turistar_admin/recognition/reference_view.dart';
 
 enum PlacePublicationFilter { all, published, unpublished }
 
@@ -95,6 +96,9 @@ class PlacePublicationEvent {
   final String actor;
 }
 
+/// Similitud mínima por defecto para aceptar un objeto (escala de embeddings).
+const double defaultRecognitionTolerance = 0.70;
+
 class PlaceChallengeItem {
   const PlaceChallengeItem({
     this.id,
@@ -103,7 +107,8 @@ class PlaceChallengeItem {
     this.description = '',
     this.hint,
     this.referencePhotoPath,
-    this.tolerance = 0.80,
+    this.referenceViews = const [],
+    this.tolerance = defaultRecognitionTolerance,
     this.order = 1,
     this.isAr = true,
     this.isActive = true,
@@ -114,7 +119,12 @@ class PlaceChallengeItem {
   final String title;
   final String description;
   final String? hint;
+
+  /// Miniatura principal (primera vista) o foto única del formato anterior.
   final String? referencePhotoPath;
+
+  /// Vistas de referencia multivista (miniatura + vector de características).
+  final List<ReferenceView> referenceViews;
   final double tolerance;
   final int order;
   final bool isAr;
@@ -128,8 +138,9 @@ class PlaceArMarkerItem {
     required this.title,
     required this.description,
     required this.referencePhotoPath,
+    this.referenceViews = const [],
     this.audioPath,
-    this.tolerance = 0.80,
+    this.tolerance = defaultRecognitionTolerance,
     this.iconName = 'view_in_ar',
     this.order = 1,
     this.isActive = true,
@@ -140,6 +151,9 @@ class PlaceArMarkerItem {
   final String title;
   final String description;
   final String referencePhotoPath;
+
+  /// Vistas de referencia multivista (miniatura + vector de características).
+  final List<ReferenceView> referenceViews;
   final String? audioPath;
   final double tolerance;
   final String iconName;
@@ -216,6 +230,9 @@ abstract class PlacesRepository {
       'audios_ar/$placeId/${fileName ?? "audioguia.mp3"}';
 
   Future<void> saveChallenge(PlaceChallengeItem challenge) async {}
+
+  /// Borra archivos del bucket (miniaturas de vistas descartadas).
+  Future<void> deleteStorageFiles(List<String> paths) async {}
 
   Future<void> deleteChallenge(String challengeId) async {}
 
@@ -466,7 +483,9 @@ class SupabasePlacesRepository implements PlacesRepository {
             description: row['descripcion'] as String? ?? '',
             hint: row['pista'] as String?,
             referencePhotoPath: (row['foto_referencia_url'] ?? row['foto_url']) as String?,
-            tolerance: (row['tolerancia_coincidencia'] as num?)?.toDouble() ?? 0.80,
+            referenceViews: ReferenceView.listFrom(row['vistas_referencia']),
+            tolerance: (row['tolerancia_coincidencia'] as num?)?.toDouble() ??
+                defaultRecognitionTolerance,
             order: (row['orden'] as num?)?.toInt() ?? 1,
             isAr: row['es_ar'] as bool? ?? true,
             isActive: row['activo'] as bool? ?? true,
@@ -493,8 +512,10 @@ class SupabasePlacesRepository implements PlacesRepository {
             title: row['titulo'] as String? ?? 'Marcador AR',
             description: row['descripcion'] as String? ?? '',
             referencePhotoPath: row['foto_referencia_url'] as String? ?? '',
+            referenceViews: ReferenceView.listFrom(row['vistas_referencia']),
             audioPath: row['audio_url'] as String?,
-            tolerance: (row['tolerancia_coincidencia'] as num?)?.toDouble() ?? 0.80,
+            tolerance: (row['tolerancia_coincidencia'] as num?)?.toDouble() ??
+                defaultRecognitionTolerance,
             iconName: row['icono'] as String? ?? 'view_in_ar',
             order: (row['orden'] as num?)?.toInt() ?? 1,
             isActive: row['activo'] as bool? ?? true,
@@ -570,6 +591,9 @@ class SupabasePlacesRepository implements PlacesRepository {
       'descripcion': challenge.description.trim(),
       'pista': challenge.hint?.trim().isEmpty == true ? null : challenge.hint?.trim(),
       'foto_referencia_url': challenge.referencePhotoPath,
+      'vistas_referencia': ReferenceView.listToJson(challenge.referenceViews),
+      'modelo_reconocimiento':
+          challenge.referenceViews.isEmpty ? null : kRecognitionModelId,
       'es_ar': challenge.isAr,
       'tolerancia_coincidencia': challenge.tolerance,
       'orden': challenge.order,
@@ -587,6 +611,20 @@ class SupabasePlacesRepository implements PlacesRepository {
   }
 
   @override
+  Future<void> deleteStorageFiles(List<String> paths) async {
+    final clean = [
+      for (final p in paths)
+        if (p.trim().isNotEmpty && !p.startsWith('http')) p.trim(),
+    ];
+    if (clean.isEmpty) return;
+    try {
+      await client.storage.from('propuestas_lugares').remove(clean);
+    } catch (_) {
+      // Limpieza opcional: si falla, solo quedan archivos huérfanos.
+    }
+  }
+
+  @override
   Future<void> deleteChallenge(String challengeId) async {
     await client.from('lugares_desafios_fotos').delete().eq('id', challengeId);
   }
@@ -598,6 +636,9 @@ class SupabasePlacesRepository implements PlacesRepository {
       'titulo': marker.title.trim(),
       'descripcion': marker.description.trim(),
       'foto_referencia_url': marker.referencePhotoPath,
+      'vistas_referencia': ReferenceView.listToJson(marker.referenceViews),
+      'modelo_reconocimiento':
+          marker.referenceViews.isEmpty ? null : kRecognitionModelId,
       'audio_url': marker.audioPath?.trim().isEmpty == true ? null : marker.audioPath?.trim(),
       'tolerancia_coincidencia': marker.tolerance,
       'icono': marker.iconName,
