@@ -1216,7 +1216,14 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
           _newImageBytes!,
           fileName: _newImageFileName,
         );
-        updatedImages = [PlaceImage(storagePath: path, order: 1)];
+        final previous = widget.images.firstOrNull;
+        updatedImages = [
+          PlaceImage(
+            storagePath: path,
+            order: previous?.order ?? 1,
+            description: previous?.description,
+          ),
+        ];
       } else if (_photoRemoved) {
         updatedImages = const <PlaceImage>[];
       }
@@ -1352,10 +1359,10 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = 'Error al guardar los cambios: $e';
+        _error = 'No se pudieron guardar todos los cambios: $e';
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error al guardar: $e')),
+        SnackBar(content: Text('No se pudieron guardar todos los cambios: $e')),
       );
     }
   }

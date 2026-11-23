@@ -99,6 +99,67 @@ void main() {
     expect(find.text('Solicitud de ejemplo'), findsNothing);
     client.dispose();
   });
+  for (final isAdmin in [false, true]) {
+    testWidgets(
+      'Configuración consulta cobertura y restringe auditoría (admin: $isAdmin)',
+      (tester) async {
+        final requests = <http.Request>[];
+        final client = (await tester.runAsync(
+          () async => SupabaseClient(
+            'https://example.supabase.co',
+            'test-key',
+            authOptions: const AuthClientOptions(autoRefreshToken: false),
+            httpClient: MockClient((request) async {
+              requests.add(request);
+              return http.Response(
+                request.url.path.endsWith('/departamentos')
+                    ? '[{"codigo":"010","nombre":"Guatemala"}]'
+                    : '[]',
+                200,
+                headers: {'content-type': 'application/json'},
+                request: request,
+              );
+            }),
+          ),
+        ))!;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: DashboardScreen(
+              client: client,
+              role: isAdmin ? AdminRole.admin : AdminRole.reviewer,
+              onSignOut: () async {},
+              dashboardRepository: _FakeDashboardRepository(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Más'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('PROTOTIPO'), findsNothing);
+        await tester.tap(find.text('Configuración'));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('PROTOTIPO'), findsNothing);
+        expect(find.text('Guatemala'), findsOneWidget);
+        expect(find.text('De 1 a 3 tipos por propuesta'), findsOneWidget);
+        expect(find.text('Cambiar cobertura'), findsNothing);
+        expect(
+          find.text('Registro de cambios'),
+          isAdmin ? findsOneWidget : findsNothing,
+        );
+        expect(requests.every((request) => request.method == 'GET'), isTrue);
+        expect(requests, hasLength(isAdmin ? 4 : 1));
+        final coverage = requests.singleWhere(
+          (request) => request.url.path.endsWith('/departamentos'),
+        );
+        expect(
+          coverage.url.queryParameters['habilitado_propuestas'],
+          'eq.true',
+        );
+        await tester.runAsync(client.dispose);
+      },
+    );
+  }
 }
 
 class _FakeDashboardRepository implements DashboardDataRepository {
