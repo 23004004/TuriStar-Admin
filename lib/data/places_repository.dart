@@ -450,18 +450,13 @@ class SupabasePlacesRepository implements PlacesRepository {
     String? fileName,
   }) async {
     final userId = client.auth.currentUser?.id;
-    final name =
-        fileName ?? 'lugar_${DateTime.now().microsecondsSinceEpoch}.jpg';
-    final path = userId != null
-        ? '$userId/$placeId/$name'
-        : 'lugares/$placeId/$name';
+    if (userId == null) throw StateError('Inicia sesión para subir la imagen.');
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final path = '$userId/$placeId/lugar_$stamp.jpg';
     await client.storage.from('propuestas_lugares').uploadBinary(
       path,
       bytes,
-      fileOptions: const FileOptions(
-        contentType: 'image/jpeg',
-        upsert: true,
-      ),
+      fileOptions: const FileOptions(contentType: 'image/jpeg'),
     );
     return path;
   }
@@ -725,26 +720,30 @@ class SupabasePlacesRepository implements PlacesRepository {
           : badgeTitle?.trim(),
     };
 
-    await client.from('lugares_turisticos').update(changes).eq('id', id);
+    await client
+        .from('lugares_turisticos')
+        .update(changes)
+        .eq('id', id)
+        .select('id')
+        .single();
 
-    if (images != null) {
-      try {
-        await client.from('lugares_imagenes').delete().eq('id_lugar', id);
-        if (images.isNotEmpty) {
-          await client.from('lugares_imagenes').insert([
-            for (var i = 0; i < images.length; i++)
-              {
-                'id_lugar': id,
-                'ruta_storage': images[i].storagePath,
-                'orden': i + 1,
-                'descripcion': images[i].description,
-              },
-          ]);
-        }
-      } catch (_) {
-        // En caso de políticas RLS específicas en imagenes
-      }
+    if (images == null) return;
+    if (images.isEmpty) {
+      await client.from('lugares_imagenes').delete().eq('id_lugar', id).select();
+      return;
     }
+
+    // Cada referencia se actualiza en la misma escritura. Si el servidor la
+    // rechaza, las referencias existentes permanecen.
+    await client.from('lugares_imagenes').upsert([
+      for (final image in images)
+        {
+          'id_lugar': id,
+          'ruta_storage': image.storagePath,
+          'orden': image.order,
+          'descripcion': image.description,
+        },
+    ], onConflict: 'id_lugar,orden').select('orden');
   }
 
   Future<Map<int, String>> _categoriesFor(

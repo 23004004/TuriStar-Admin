@@ -12,6 +12,48 @@ import 'package:turistar_admin/screens/place_editor_screen.dart';
 import 'package:turistar_admin/screens/places_screen.dart';
 
 void main() {
+  test('un rechazo al reemplazar la imagen se propaga sin borrar referencias', () async {
+    final requests = <http.Request>[];
+    final client = SupabaseClient(
+      'https://example.supabase.co',
+      'test-key',
+      authOptions: const AuthClientOptions(autoRefreshToken: false),
+      httpClient: MockClient((request) async {
+        requests.add(request);
+        final imageWrite = request.url.path.endsWith('/lugares_imagenes');
+        return http.Response(
+          imageWrite ? '{"code":"42501","message":"Reemplazo rechazado"}' : '{"id":"place"}',
+          imageWrite ? 403 : 200,
+          headers: {'content-type': 'application/json'},
+          request: request,
+        );
+      }),
+    );
+    addTearDown(client.dispose);
+
+    await expectLater(
+      SupabasePlacesRepository(client).updatePlace(
+        id: 'place',
+        name: 'Parque Berlin',
+        categoryId: 2,
+        requiresGpsVerification: false,
+        requiresQrVerification: false,
+        requiresPhotoVerification: false,
+        requiresNfcVerification: false,
+        images: const [PlaceImage(storagePath: 'new-image.jpg', order: 2)],
+      ),
+      throwsA(isA<PostgrestException>()),
+    );
+
+    final imageWrite = requests.singleWhere(
+      (request) => request.url.path.endsWith('/lugares_imagenes'),
+    );
+    expect(imageWrite.method, 'POST');
+    expect(imageWrite.url.queryParameters['on_conflict'], 'id_lugar,orden');
+    expect(jsonDecode(imageWrite.body).single['orden'], 2);
+    expect(requests.where((request) => request.method == 'DELETE'), isEmpty);
+  });
+
   test('Lugares filtra y pagina desde Supabase', () async {
     final requests = <http.Request>[];
     final client = SupabaseClient(
