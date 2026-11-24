@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:turistar_admin/widgets/app_dialog.dart';
+import 'package:turistar_admin/screens/settings_screen.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:turistar_admin/data/admin_auth_repository.dart';
 import 'package:turistar_admin/data/account_profile_repository.dart';
@@ -139,21 +139,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          if (tab == 3 && section != 'Usuarios' && section != 'Catálogo' && section != 'Propiedades')
-            Container(
-              width: double.infinity,
-              color: const Color(0xFFFFF1D8),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-              child: const Text(
-                'PROTOTIPO · Datos y acciones de ejemplo',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-              ),
-            ),
-          Expanded(child: _page()),
-        ],
-      ),
+      body: _page(),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
         onDestinationSelected: (index) => open(index),
@@ -205,7 +191,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         role: widget.role,
       );
     }
-    if (section == 'Configuración') return _settings();
+    if (section == 'Configuración') {
+      return SettingsScreen(client: widget.client, showAudit: admin);
+    }
     return _more();
   }
 
@@ -396,53 +384,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     ),
   ]);
 
-  Widget _settings() => _body([
-    _intro('Configuración', 'Cobertura y reglas mínimas de la gestión.'),
-    _card(
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _heading('Cobertura geográfica'),
-          _pair('Departamento', 'Guatemala · 010'),
-          _pair('Estado', 'Habilitado'),
-          const Text(
-            'Otros departamentos requieren límites geográficos verificados.',
-          ),
-          if (admin) ...[
-            const SizedBox(height: 12),
-            OutlinedButton(
-              onPressed: () => _action('Cambiar cobertura'),
-              child: const Text('Cambiar cobertura'),
-            ),
-          ],
-        ],
-      ),
-    ),
-    const SizedBox(height: 14),
-    _card(
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _heading('Clasificación'),
-          _pair('Tipos por lugar', 'Máximo inicial: 3'),
-          const Text('Cambiar esta regla requeriría validación del servidor.'),
-        ],
-      ),
-    ),
-    const SizedBox(height: 14),
-    _card(
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _heading('Registro de cambios'),
-          const Text('Cambio de etiqueta · ejemplo'),
-          const Divider(),
-          const Text('Asignación de rol · ejemplo'),
-        ],
-      ),
-    ),
-  ]);
-
   Widget _body(List<Widget> children) => ListView(
     physics: const AlwaysScrollableScrollPhysics(),
     padding: const EdgeInsets.fromLTRB(16, 20, 16, 32),
@@ -486,62 +427,4 @@ class _DashboardScreenState extends State<DashboardScreen> {
     onTap: action,
   );
 
-  Widget _pair(String label, String value) => Padding(
-    padding: const EdgeInsets.only(bottom: 12),
-    child: Row(
-      children: [
-        SizedBox(
-          width: 115,
-          child: Text(label, style: Theme.of(context).textTheme.bodySmall),
-        ),
-        Expanded(
-          child: Text(
-            value,
-            style: const TextStyle(fontWeight: FontWeight.w700),
-          ),
-        ),
-      ],
-    ),
-  );
-
-  Future<void> _action(String title, {bool reason = false}) async {
-    final controller = TextEditingController();
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AppDialog(
-        icon: Icons.info_outline_rounded,
-        title: Text(title),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('Acción simulada. No se guardará ningún cambio.'),
-            if (reason) ...[
-              const SizedBox(height: 12),
-              TextField(
-                controller: controller,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: 'Motivo obligatorio',
-                ),
-              ),
-            ],
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (reason && controller.text.trim().isEmpty) return;
-              Navigator.pop(dialogContext);
-            },
-            child: const Text('Entendido'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-  }
 }
