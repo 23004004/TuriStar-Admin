@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:turistar_admin/data/places_repository.dart';
@@ -1030,8 +1030,9 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
                                   const typeGroup = XTypeGroup(
                                     label: 'Audio MP3',
                                     extensions: <String>['mp3', 'wav', 'm4a', 'aac', 'ogg'],
+                                    mimeTypes: <String>['audio/*'],
                                   );
-                                  final file = await FileSelectorPlatform.instance.openFile(
+                                  final file = await openFile(
                                     acceptedTypeGroups: const <XTypeGroup>[typeGroup],
                                   );
                                   if (file != null) {
