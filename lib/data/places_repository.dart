@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:turistar_admin/admission/place_admission.dart';
 import 'package:turistar_admin/recognition/reference_view.dart';
 
 enum PlacePublicationFilter { all, published, unpublished }
@@ -18,9 +20,25 @@ class PlaceImage {
 }
 
 class PlaceCategory {
-  const PlaceCategory({required this.id, required this.name});
+  const PlaceCategory({
+    required this.id,
+    required this.name,
+    this.hasAdmission = false,
+  });
   final int id;
   final String name;
+  final bool hasAdmission;
+}
+
+typedef AdmissionUpdate = ({
+  Map<String, dynamic> originalDetails,
+  Map<String, dynamic> values,
+});
+
+Map<String, dynamic> placeExtraValues(Map<String, dynamic> details) {
+  final values = details['values'];
+  if (values is Map<String, dynamic>) return values;
+  return {...details}..remove('schema_version')..remove('values');
 }
 
 class PlaceDepartment {
@@ -50,6 +68,7 @@ class ManagedPlace {
     this.expectedNfcCode,
     this.badgeIcon,
     this.badgeTitle,
+    this.extraDetails = const {'schema_version': 1, 'values': <String, dynamic>{}},
   });
 
   final String id;
@@ -73,6 +92,7 @@ class ManagedPlace {
   final String? expectedNfcCode;
   final String? badgeIcon;
   final String? badgeTitle;
+  final Map<String, dynamic> extraDetails;
 }
 
 class ManagedPlacesPage {
@@ -258,6 +278,7 @@ abstract class PlacesRepository {
     String? badgeIcon,
     String? badgeTitle,
     List<PlaceImage>? images,
+    AdmissionUpdate? admission,
   });
 }
 
@@ -269,7 +290,7 @@ class SupabasePlacesRepository implements PlacesRepository {
   static const _placeColumns =
       'id,nombre,id_categoria,descripcion_breve,departamento,municipio,publicado,publicado_en';
   static const _detailColumns =
-      'id,nombre,id_categoria,descripcion_breve,departamento,municipio,publicado,publicado_en,codigo_departamento,requiere_verificacion_gps,radio_metros_gps,requiere_verificacion_foto,requiere_verificacion_qr,codigo_qr_esperado,requiere_verificacion_nfc,codigo_nfc_esperado,icono_insignia,titulo_insignia';
+      'id,nombre,id_categoria,descripcion_breve,departamento,municipio,publicado,publicado_en,codigo_departamento,requiere_verificacion_gps,radio_metros_gps,requiere_verificacion_foto,requiere_verificacion_qr,codigo_qr_esperado,requiere_verificacion_nfc,codigo_nfc_esperado,icono_insignia,titulo_insignia,detalles_extra';
 
   @override
   Future<ManagedPlacesPage> list({
@@ -412,7 +433,7 @@ class SupabasePlacesRepository implements PlacesRepository {
   Future<List<PlaceCategory>> loadCategories() async {
     final rows = await client
         .from('categorias')
-        .select('id,nombre')
+        .select('id,nombre,atributos_categorias(atributos_catalogo(codigo,tipo_dato,activo))')
         .eq('activa', true)
         .order('id', ascending: true);
     return [
@@ -420,8 +441,22 @@ class SupabasePlacesRepository implements PlacesRepository {
         PlaceCategory(
           id: row['id'] as int,
           name: row['nombre'] as String,
+          hasAdmission: _hasAdmission(row['atributos_categorias']),
         ),
     ];
+  }
+
+  bool _hasAdmission(Object? links) {
+    if (links is! List) return false;
+    final attributes = [
+      for (final link in links.whereType<Map>())
+        if (link['atributos_catalogo'] case final Map attribute)
+          if (attribute['activo'] == true) attribute,
+    ];
+    return attributes.any((attribute) => attribute['codigo'] == admissionTypeKey) &&
+        attributes.any((attribute) =>
+            attribute['codigo'] == admissionScheduleKey &&
+            attribute['tipo_dato'] == 'tarifario');
   }
 
   @override
@@ -675,6 +710,7 @@ class SupabasePlacesRepository implements PlacesRepository {
     String? badgeIcon,
     String? badgeTitle,
     List<PlaceImage>? images,
+    AdmissionUpdate? admission,
   }) async {
     final trimmedName = name.trim();
     if (trimmedName.length < 2 || trimmedName.length > 120) {
@@ -720,12 +756,34 @@ class SupabasePlacesRepository implements PlacesRepository {
           : badgeTitle?.trim(),
     };
 
-    await client
-        .from('lugares_turisticos')
-        .update(changes)
-        .eq('id', id)
-        .select('id')
-        .single();
+    if (admission == null) {
+      await client.from('lugares_turisticos').update(changes)
+          .eq('id', id).select('id').single();
+    } else {
+      final original = admission.originalDetails;
+      final values = {...placeExtraValues(original)}
+        ..remove(admissionTypeKey)
+        ..remove(admissionScheduleKey)
+        ..addAll(admission.values);
+      final updated = {
+        if (original['values'] is Map<String, dynamic>) ...original,
+        'schema_version': 1,
+        'values': values,
+      };
+      final saved = await client.from('lugares_turisticos')
+          .update({...changes, 'detalles_extra': updated})
+          .eq('id', id)
+          .eq('detalles_extra', jsonEncode(original)).select('id');
+      if (saved.isEmpty) {
+        // Retry after a partial save is safe if the same details already exist.
+        final retried = await client.from('lugares_turisticos').update(changes)
+            .eq('id', id)
+            .eq('detalles_extra', jsonEncode(updated)).select('id');
+        if (retried.isEmpty) {
+          throw StateError('Los datos del lugar cambiaron. Vuelve a abrir la ficha.');
+        }
+      }
+    }
 
     if (images == null) return;
     if (images.isEmpty) {
@@ -786,5 +844,7 @@ class SupabasePlacesRepository implements PlacesRepository {
     expectedNfcCode: row['codigo_nfc_esperado'] as String?,
     badgeIcon: row['icono_insignia'] as String?,
     badgeTitle: row['titulo_insignia'] as String?,
+    extraDetails: (row['detalles_extra'] as Map<String, dynamic>?) ??
+        const {'schema_version': 1, 'values': <String, dynamic>{}},
   );
 }

@@ -4,9 +4,38 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:turistar_admin/admission/place_admission.dart';
 import 'package:turistar_admin/data/review_proposals_repository.dart';
 
 void main() {
+  test('el resumen administrativo muestra los precios por público', () {
+    final summary = admissionScheduleText(const {
+      'version': 1,
+      'reglas': [
+        {'publico': 'afiliado', 'tipo': 'gratuita'},
+        {
+          'publico': 'nacional',
+          'tipo': 'de_pago',
+          'importes': {'GTQ': 8, 'USD': 1},
+        },
+        {
+          'publico': 'extranjero',
+          'tipo': 'de_pago',
+          'importes': {'GTQ': 80, 'USD': 10},
+        },
+      ],
+    });
+
+    expect(
+      summary,
+      [
+        'Afiliados y beneficiarios · Entrada gratuita',
+        r'Nacionales · Q8.00 / US$1.00',
+        r'Extranjeros · Q80.00 / US$10.00',
+      ].join('\n'),
+    );
+  });
+
   test('el cupo cuenta solo propuestas en curso con asignación', () async {
     final requests = <Uri>[];
     final client = SupabaseClient(
