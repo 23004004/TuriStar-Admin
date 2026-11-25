@@ -1,13 +1,14 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:turistar_admin/widgets/review_queue_card.dart';
 import 'package:turistar_admin/widgets/app_dialog.dart';
+import 'package:turistar_admin/widgets/review_reason_dialog.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:turistar_admin/data/admin_auth_repository.dart';
 import 'package:turistar_admin/data/review_proposals_repository.dart';
-import 'package:turistar_admin/app/theme.dart';
 
 enum _ReviewQueue { mine, unassigned, all, team, rejected, published }
 
@@ -258,75 +259,45 @@ class _ReviewRequestsScreenState extends State<ReviewRequestsScreen> {
       (reviewer) => reviewer.id == widget.repository.currentUserId,
     );
     final occupied = mine.isEmpty ? null : mine.first.active;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Card(
-        color: selected ? AppColors.paleBlue : Colors.white,
-        child: Column(
-          children: [
-            ListTile(
-              key: ValueKey('queue-${queue.name}'),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 6,
+    return ReviewQueueCard(
+      tileKey: ValueKey('queue-${queue.name}'),
+      title: title,
+      subtitle: subtitle,
+      icon: icon,
+      selected: selected,
+      onTap: () => _openQueue(queue),
+      contents: [
+        if (selected) ...[
+          if (queue == _ReviewQueue.mine && occupied != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                'Tienes $occupied de ${ReviewProposalsRepository.maxAssignments} revisiones en curso',
               ),
-              leading: Icon(icon, color: AppColors.blue),
-              title: Text(
-                title,
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-              subtitle: Text(subtitle),
-              trailing: Icon(
-                selected
-                    ? Icons.expand_less_rounded
-                    : Icons.expand_more_rounded,
-              ),
-              onTap: () => _openQueue(queue),
             ),
-            if (selected) ...[
-              const Divider(height: 1),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 14, 12, 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (queue == _ReviewQueue.mine && occupied != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: Text(
-                          'Tienes $occupied de ${ReviewProposalsRepository.maxAssignments} revisiones en curso',
-                        ),
-                      ),
-                    if (queue == _ReviewQueue.team) _teamPicker(),
-                    if (queue == _ReviewQueue.all && _focusedStatus != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Mostrando: ${statusLabel(_focusedStatus!)}',
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: () {
-                                setState(() => _focusedStatus = null);
-                                _load(reset: true);
-                              },
-                              child: const Text('Ver todo'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    if (queue != _ReviewQueue.team || _teamMemberId != null)
-                      ..._queueContents(),
-                  ],
-                ),
+          if (queue == _ReviewQueue.team) _teamPicker(),
+          if (queue == _ReviewQueue.all && _focusedStatus != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text('Mostrando: ${statusLabel(_focusedStatus!)}'),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      setState(() => _focusedStatus = null);
+                      _load(reset: true);
+                    },
+                    child: const Text('Ver todo'),
+                  ),
+                ],
               ),
-            ],
-          ],
-        ),
-      ),
+            ),
+          if (queue != _ReviewQueue.team || _teamMemberId != null)
+            ..._queueContents(),
+        ],
+      ],
     );
   }
 
@@ -712,59 +683,14 @@ class _ReviewProposalDetailScreenState
     }
   }
 
-  Future<String?> _askReason(String status) async {
-    var reason = '';
-    return showDialog<String>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AppDialog(
-          icon: status == 'cambios_solicitados'
-              ? Icons.edit_note_outlined
-              : Icons.block_outlined,
-          title: Text(
-            status == 'cambios_solicitados'
-                ? 'Solicitar cambios'
-                : 'Rechazar propuesta',
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'El motivo será visible para quien envió la propuesta.',
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                autofocus: true,
-                minLines: 3,
-                maxLines: 5,
-                decoration: const InputDecoration(
-                  labelText: 'Motivo',
-                  helperText: 'Mínimo 10 caracteres',
-                  border: OutlineInputBorder(),
-                ),
-                onChanged: (value) => setDialogState(() => reason = value),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: reason.trim().length < 10
-                  ? null
-                  : () => Navigator.pop(context, reason.trim()),
-              child: Text(
-                status == 'cambios_solicitados'
-                    ? 'Enviar solicitud'
-                    : 'Rechazar',
-              ),
-            ),
-          ],
-        ),
-      ),
+  Future<String?> _askReason(String status) {
+    final requestsChanges = status == 'cambios_solicitados';
+    return showReviewReasonDialog(
+      context,
+      icon: requestsChanges ? Icons.edit_note_outlined : Icons.block_outlined,
+      title: requestsChanges ? 'Solicitar cambios' : 'Rechazar propuesta',
+      confirmLabel: requestsChanges ? 'Enviar solicitud' : 'Rechazar',
+      description: 'El motivo será visible para quien envió la propuesta.',
     );
   }
 

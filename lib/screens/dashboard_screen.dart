@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:turistar_admin/data/organizer_review_repository.dart';
+import 'package:turistar_admin/data/requests_overview_repository.dart';
+import 'package:turistar_admin/screens/organizer_review_screen.dart';
 import 'package:turistar_admin/screens/settings_screen.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:turistar_admin/data/admin_auth_repository.dart';
@@ -15,6 +18,9 @@ import 'package:turistar_admin/screens/account_profile_screen.dart';
 import 'package:turistar_admin/screens/catalog_screen.dart';
 import 'package:turistar_admin/screens/places_screen.dart';
 import 'package:turistar_admin/screens/review_requests_screen.dart';
+import 'package:turistar_admin/screens/requests_overview_screen.dart';
+
+enum _RequestsArea { places, excursions }
 
 /// Shared dashboard with live home, requests and administrator users.
 class DashboardScreen extends StatefulWidget {
@@ -43,6 +49,8 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   late final ReviewProposalsRepository _reviewRepository;
+  late final RequestsOverviewRepository _requestsOverviewRepository;
+  late final OrganizerReviewRepository _organizerReviewRepository;
   late final AdminUsersRepository _usersRepository;
   late final DashboardDataRepository _dashboardRepository;
   late final PlacesRepository _placesRepository;
@@ -54,6 +62,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int tab = 0;
   String? section;
   String? _requestStatus;
+  _RequestsArea? _requestsArea;
   bool get admin => widget.role == AdminRole.admin;
 
   void _showCurrentAccount() {
@@ -74,6 +83,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void initState() {
     super.initState();
     _reviewRepository = ReviewProposalsRepository(widget.client);
+    _requestsOverviewRepository = RequestsOverviewRepository(widget.client);
+    _organizerReviewRepository = OrganizerReviewRepository(widget.client);
     _usersRepository = SupabaseAdminUsersRepository(widget.client);
     _dashboardRepository =
         widget.dashboardRepository ??
@@ -108,59 +119,92 @@ class _DashboardScreenState extends State<DashboardScreen> {
       tab = index;
       section = index == 3 ? nextSection : null;
       _requestStatus = index == 1 ? nextSection : null;
+      _requestsArea = index == 1 && nextSection != null
+          ? _RequestsArea.places
+          : null;
+    });
+  }
+
+  void _openRequests(_RequestsArea area) {
+    setState(() {
+      tab = 1;
+      section = null;
+      _requestStatus = null;
+      _requestsArea = area;
     });
   }
 
   @override
   Widget build(BuildContext context) {
+    final insideRequests = tab == 1 && _requestsArea != null;
     final title = tab == 3
         ? section ?? 'Más'
-        : ['Inicio', 'Solicitudes', 'Lugares'][tab];
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(title),
-        leading: tab == 3 && section != null
-            ? IconButton(
-                icon: const Icon(Icons.arrow_back_rounded),
-                tooltip: 'Volver a Más',
-                onPressed: () => open(3),
-              )
-            : null,
-        actions: [
-          IconButton(
-            tooltip: 'Ver cuenta actual',
-            onPressed: _showCurrentAccount,
-            icon: const Icon(Icons.account_circle_outlined),
-          ),
-          IconButton(
-            tooltip: 'Cerrar sesión',
-            onPressed: widget.onSignOut,
-            icon: const Icon(Icons.logout_rounded),
-          ),
-        ],
-      ),
-      body: _page(),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: tab,
-        onDestinationSelected: (index) => open(index),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            label: 'Inicio',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.fact_check_outlined),
-            label: 'Solicitudes',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.place_outlined),
-            label: 'Lugares',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.more_horiz_rounded),
-            label: 'Más',
-          ),
-        ],
+        : tab == 1
+        ? switch (_requestsArea) {
+            _RequestsArea.places => 'Lugares turísticos',
+            _RequestsArea.excursions => 'Excursiones',
+            null => 'Solicitudes',
+          }
+        : tab == 0
+        ? 'Inicio'
+        : 'Lugares';
+    return PopScope(
+      canPop: !insideRequests,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && insideRequests) open(1);
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(title),
+          leading: insideRequests
+              ? IconButton(
+                  icon: const Icon(Icons.arrow_back_rounded),
+                  tooltip: 'Volver a Solicitudes',
+                  onPressed: () => open(1),
+                )
+              : tab == 3 && section != null
+              ? IconButton(
+                  icon: const Icon(Icons.arrow_back_rounded),
+                  tooltip: 'Volver a Más',
+                  onPressed: () => open(3),
+                )
+              : null,
+          actions: [
+            IconButton(
+              tooltip: 'Ver cuenta actual',
+              onPressed: _showCurrentAccount,
+              icon: const Icon(Icons.account_circle_outlined),
+            ),
+            IconButton(
+              tooltip: 'Cerrar sesión',
+              onPressed: widget.onSignOut,
+              icon: const Icon(Icons.logout_rounded),
+            ),
+          ],
+        ),
+        body: _page(),
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: tab,
+          onDestinationSelected: (index) => open(index),
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.dashboard_outlined),
+              label: 'Inicio',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.fact_check_outlined),
+              label: 'Solicitudes',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.place_outlined),
+              label: 'Lugares',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.more_horiz_rounded),
+              label: 'Más',
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -168,12 +212,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _page() {
     if (tab == 0) return _home();
     if (tab == 1) {
-      return ReviewRequestsScreen(
-        key: ValueKey(_requestStatus),
-        repository: _reviewRepository,
-        role: widget.role,
-        initialStatus: _requestStatus,
-      );
+      return switch (_requestsArea) {
+        _RequestsArea.places => ReviewRequestsScreen(
+          key: ValueKey(_requestStatus),
+          repository: _reviewRepository,
+          role: widget.role,
+          initialStatus: _requestStatus,
+        ),
+        _RequestsArea.excursions => OrganizerReviewScreen(
+          repository: _organizerReviewRepository,
+          role: widget.role,
+        ),
+        null => RequestsOverviewScreen(
+          repository: _requestsOverviewRepository,
+          openPlaces: () => _openRequests(_RequestsArea.places),
+          openExcursions: () => _openRequests(_RequestsArea.excursions),
+        ),
+      };
     }
     if (tab == 2) {
       return PlacesScreen(repository: _placesRepository, role: widget.role);
@@ -364,6 +419,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _card(
       Column(
         children: [
+          _menu(
+            'Organizadores',
+            Icons.hiking_rounded,
+            () => _openRequests(_RequestsArea.excursions),
+          ),
+          const Divider(),
           if (admin) ...[
             _menu('Usuarios', Icons.people_outline, () => open(3, 'Usuarios')),
             const Divider(),
@@ -371,7 +432,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
           _menu('Catálogo', Icons.category_outlined, () => open(3, 'Catálogo')),
           const Divider(),
           if (admin) ...[
-            _menu('Propiedades', Icons.tune_rounded, () => open(3, 'Propiedades')),
+            _menu(
+              'Propiedades',
+              Icons.tune_rounded,
+              () => open(3, 'Propiedades'),
+            ),
             const Divider(),
           ],
           _menu(
@@ -426,5 +491,4 @@ class _DashboardScreenState extends State<DashboardScreen> {
     trailing: const Icon(Icons.chevron_right_rounded),
     onTap: action,
   );
-
 }

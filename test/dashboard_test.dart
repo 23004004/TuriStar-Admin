@@ -99,6 +99,86 @@ void main() {
     expect(find.text('Solicitud de ejemplo'), findsNothing);
     client.dispose();
   });
+  testWidgets('Solicitudes muestra tres estados y abre ambas bandejas', (
+    tester,
+  ) async {
+    final countRequests = <String>[];
+    final client = (await tester.runAsync(
+      () async => SupabaseClient(
+        'https://example.supabase.co',
+        'test-key',
+        authOptions: const AuthClientOptions(autoRefreshToken: false),
+        httpClient: MockClient((request) async {
+          if (request.method == 'HEAD') {
+            final status = request.url.queryParameters['estado']!;
+            countRequests.add(status);
+            final total = switch (status) {
+              'eq.aprobada_publicada' => 7,
+              'eq.rechazada' => 3,
+              _ => 12,
+            };
+            return http.Response(
+              '',
+              200,
+              headers: {'content-range': '0-0/$total'},
+              request: request,
+            );
+          }
+          final json =
+              request.url.path.endsWith('/resumen_expedientes_organizador')
+              ? '{"pendientes":4,"aprobadas":2,"rechazadas":1}'
+              : '[]';
+          return http.Response(
+            json,
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }),
+      ),
+    ))!;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DashboardScreen(
+          client: client,
+          role: AdminRole.reviewer,
+          onSignOut: () async {},
+          dashboardRepository: _FakeDashboardRepository(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Solicitudes'));
+    await tester.pumpAndSettle();
+    expect(find.text('12 pendientes'), findsOneWidget);
+    expect(find.text('7 aprobadas'), findsOneWidget);
+    expect(find.text('4 pendientes'), findsOneWidget);
+    expect(find.text('2 aprobadas'), findsOneWidget);
+    expect(find.text('3 rechazadas'), findsOneWidget);
+    expect(find.text('1 rechazada'), findsOneWidget);
+    expect(
+      countRequests,
+      unorderedEquals([
+        'in.("pendiente_revision","en_revision","cambios_solicitados")',
+        'eq.aprobada_publicada',
+        'eq.rechazada',
+      ]),
+    );
+
+    await tester.tap(find.text('Excursiones'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sin responsable'), findsOneWidget);
+    expect(find.text('Aprobadas'), findsOneWidget);
+    await tester.tap(find.byTooltip('Volver a Solicitudes'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lugares turísticos'));
+    await tester.pumpAndSettle();
+    expect(find.text('Todo en curso'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Publicadas'), 160);
+    expect(find.text('Publicadas'), findsOneWidget);
+    await tester.runAsync(client.dispose);
+  });
+
   for (final isAdmin in [false, true]) {
     testWidgets(
       'Configuración consulta cobertura y restringe auditoría (admin: $isAdmin)',
@@ -111,6 +191,16 @@ void main() {
             authOptions: const AuthClientOptions(autoRefreshToken: false),
             httpClient: MockClient((request) async {
               requests.add(request);
+              if (request.url.path.endsWith('/cupo_revision_organizador')) {
+                final payload =
+                    jsonDecode(request.body) as Map<String, dynamic>;
+                return http.Response(
+                  jsonEncode({'limite': payload['p_nuevo'] ?? 1, 'activas': 0}),
+                  200,
+                  headers: {'content-type': 'application/json'},
+                  request: request,
+                );
+              }
               return http.Response(
                 request.url.path.endsWith('/departamentos')
                     ? '[{"codigo":"010","nombre":"Guatemala"}]'
@@ -147,8 +237,32 @@ void main() {
           find.text('Registro de cambios'),
           isAdmin ? findsOneWidget : findsNothing,
         );
-        expect(requests.every((request) => request.method == 'GET'), isTrue);
-        expect(requests, hasLength(isAdmin ? 4 : 1));
+        final quotaRequests = requests.where(
+          (request) => request.url.path.endsWith('/cupo_revision_organizador'),
+        );
+        expect(quotaRequests, hasLength(isAdmin ? 1 : 0));
+        expect(
+          requests.where((request) => request.method == 'GET'),
+          hasLength(isAdmin ? 4 : 1),
+        );
+        expect(
+          find.text('Cupo por persona: 1'),
+          isAdmin ? findsOneWidget : findsNothing,
+        );
+        if (isAdmin) {
+          await tester.tap(find.text('Cambiar cupo'));
+          await tester.pumpAndSettle();
+          final save = find.widgetWithText(FilledButton, 'Guardar');
+          await tester.enterText(find.byType(TextFormField), '0');
+          await tester.pump();
+          expect(tester.widget<FilledButton>(save).onPressed, isNull);
+          await tester.enterText(find.byType(TextFormField), '2');
+          await tester.pump();
+          await tester.tap(save);
+          await tester.pumpAndSettle();
+          expect(find.text('Cupo por persona: 2'), findsOneWidget);
+          expect(jsonDecode(quotaRequests.last.body), {'p_nuevo': 2});
+        }
         final coverage = requests.singleWhere(
           (request) => request.url.path.endsWith('/departamentos'),
         );
