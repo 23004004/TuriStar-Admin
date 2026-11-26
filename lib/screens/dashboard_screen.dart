@@ -10,12 +10,14 @@ import 'package:turistar_admin/data/admin_users_repository.dart';
 import 'package:turistar_admin/data/attribute_admin_repository.dart';
 import 'package:turistar_admin/data/catalog_repository.dart';
 import 'package:turistar_admin/data/dashboard_repository.dart';
+import 'package:turistar_admin/data/excursion_moderation_repository.dart';
 import 'package:turistar_admin/data/places_repository.dart';
 import 'package:turistar_admin/data/review_proposals_repository.dart';
 import 'package:turistar_admin/screens/admin_users_screen.dart';
 import 'package:turistar_admin/screens/attributes_screen.dart';
 import 'package:turistar_admin/screens/account_profile_screen.dart';
 import 'package:turistar_admin/screens/catalog_screen.dart';
+import 'package:turistar_admin/screens/excursion_moderation_screen.dart';
 import 'package:turistar_admin/screens/places_screen.dart';
 import 'package:turistar_admin/screens/review_requests_screen.dart';
 import 'package:turistar_admin/screens/requests_overview_screen.dart';
@@ -239,6 +241,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (section == 'Catálogo') {
       return CatalogScreen(repository: _catalogRepository, role: widget.role);
     }
+    if (section == 'Excursiones publicadas') {
+      return ExcursionModerationScreen(
+        repository: SupabaseExcursionModerationRepository(widget.client),
+        canUnpublish: admin,
+      );
+    }
     if (section == 'Propiedades' && admin) {
       return AttributesScreen(
         repository: SupabaseAttributeAdminRepository(widget.client),
@@ -443,6 +451,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
             'Configuración',
             Icons.settings_outlined,
             () => open(3, 'Configuración'),
+          ),
+          const Divider(),
+          _menu(
+            'Excursiones publicadas',
+            Icons.directions_bus_outlined,
+            () => open(3, 'Excursiones publicadas'),
           ),
         ],
       ),
