@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:turistar_admin/core/forms/numeric_input_format.dart';
 import 'package:turistar_admin/data/attribute_admin_repository.dart';
 
 class AttributeEditorScreen extends StatefulWidget {
@@ -44,6 +45,9 @@ class _AttributeEditorScreenState extends State<AttributeEditorScreen> {
     'sab': 'Sáb',
     'dom': 'Dom',
   };
+
+  NumericInputFormat get _numericLimits =>
+      NumericInputFormat(decimal: _dataType == 'decimal', signed: true);
 
   @override
   void initState() {
@@ -123,7 +127,7 @@ class _AttributeEditorScreenState extends State<AttributeEditorScreen> {
 
   Map<String, dynamic> _configuration() {
     if (_dataType == 'texto' || _dataType == 'url') {
-      final value = int.tryParse(_maxLength.text.trim());
+      final value = const NumericInputFormat().parse(_maxLength.text);
       if (value == null) {
         throw const FormatException('Indica una longitud máxima válida.');
       }
@@ -134,9 +138,7 @@ class _AttributeEditorScreenState extends State<AttributeEditorScreen> {
       for (final item in [(_min, 'min'), (_max, 'max')]) {
         final raw = item.$1.text.trim();
         if (raw.isEmpty) continue;
-        final number = _dataType == 'entero'
-            ? int.tryParse(raw)
-            : num.tryParse(raw);
+        final number = _numericLimits.parse(raw);
         if (number == null) {
           throw const FormatException('Los límites deben ser numéricos.');
         }
@@ -229,10 +231,13 @@ class _AttributeEditorScreenState extends State<AttributeEditorScreen> {
     bool enabled = true,
     int maxLines = 1,
     String? helper,
+    NumericInputFormat? numeric,
   }) => TextField(
     controller: controller,
     enabled: enabled && !_saving,
     maxLines: maxLines,
+    keyboardType: numeric?.keyboard,
+    inputFormatters: numeric == null ? null : [numeric],
     decoration: InputDecoration(labelText: label, helperText: helper),
   );
 
@@ -242,14 +247,15 @@ class _AttributeEditorScreenState extends State<AttributeEditorScreen> {
         _maxLength,
         'Longitud máxima',
         helper: 'Entre 1 y 2000 caracteres',
+        numeric: const NumericInputFormat(),
       );
     }
     if (_dataType == 'entero' || _dataType == 'decimal') {
       return Row(
         children: [
-          Expanded(child: _textField(_min, 'Mínimo opcional')),
+          Expanded(child: _textField(_min, 'Mínimo opcional', numeric: _numericLimits)),
           const SizedBox(width: 12),
-          Expanded(child: _textField(_max, 'Máximo opcional')),
+          Expanded(child: _textField(_max, 'Máximo opcional', numeric: _numericLimits)),
         ],
       );
     }
@@ -353,7 +359,12 @@ class _AttributeEditorScreenState extends State<AttributeEditorScreen> {
               const SizedBox(height: 12),
               _textField(_unit, 'Unidad opcional'),
               const SizedBox(height: 12),
-              _textField(_order, 'Orden', helper: 'Cero o un entero positivo'),
+              _textField(
+                _order,
+                'Orden',
+                helper: 'Cero o un entero positivo',
+                numeric: const NumericInputFormat(),
+              ),
               const SizedBox(height: 16),
               Text(
                 'Categorías aplicables',

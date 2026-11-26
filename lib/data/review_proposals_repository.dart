@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:turistar_admin/admission/place_admission.dart';
 
 class ReviewProposalSummary {
   const ReviewProposalSummary({
@@ -330,10 +331,13 @@ class ReviewProposalsRepository {
       types: [for (final code in codes) typeLabels[code] ?? code],
       fields: [
         for (final entry in values.entries)
+          if (entry.key != admissionScheduleKey)
           ReviewField(
             attributes[entry.key]?['etiqueta'] as String? ?? entry.key,
             _displayValue(entry.value, attributes[entry.key]),
           ),
+        if (admissionScheduleText(values[admissionScheduleKey]) case final text?)
+          ReviewField('Tarifas por visitante', text),
       ],
       imagePaths: [
         for (final image in imageRows) image['ruta_storage'] as String,

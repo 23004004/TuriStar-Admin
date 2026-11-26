@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:turistar_admin/admission/admission_fields.dart';
+import 'package:turistar_admin/admission/place_admission.dart';
 import 'package:turistar_admin/data/places_repository.dart';
 import 'package:turistar_admin/recognition/embedding_worker.dart';
 import 'package:turistar_admin/recognition/reference_view.dart';
@@ -129,6 +131,9 @@ class _ArMarkerDraft {
 
 class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
   final _formKey = GlobalKey<FormState>();
+  late PlaceAdmissionDraft _admission;
+  bool _admissionEdited = false;
+  String? _admissionError;
 
   late final TextEditingController _nameController;
   late final TextEditingController _descriptionController;
@@ -167,6 +172,10 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
   bool _saving = false;
   String? _error;
 
+  bool get _admissionAvailable => _categories?.any(
+    (category) => category.id == _selectedCategoryId && category.hasAdmission,
+  ) ?? false;
+
   static const _availableBadgeIcons = [
     ('workspace_premium', 'Medalla'),
     ('park', 'Parque'),
@@ -184,6 +193,7 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
   @override
   void initState() {
     super.initState();
+    _admission = PlaceAdmissionDraft(placeExtraValues(widget.place.extraDetails));
     _nameController = TextEditingController(text: widget.place.name);
     _descriptionController = TextEditingController(
       text: widget.place.description ?? '',
@@ -1170,6 +1180,21 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
   // =========================================================================
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+    if (_admissionAvailable && _admissionEdited && _admission.error != null) {
+      setState(() => _admissionError = _admission.error);
+      return;
+    }
+    if (!_admissionAvailable &&
+        _selectedCategoryId != widget.place.categoryId &&
+        _admission.type != null &&
+        (_admissionEdited ||
+            placeExtraValues(widget.place.extraDetails)
+                .containsKey(admissionScheduleKey))) {
+      setState(() {
+        _error = 'La categoría elegida no admite el tarifario. Elige una categoría compatible o quita los datos de entrada antes de cambiarla.';
+      });
+      return;
+    }
     if (_selectedCategoryId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Debe seleccionar una categoría.')),
@@ -1256,6 +1281,9 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
             ? null
             : _badgeTitleController.text.trim(),
         images: updatedImages,
+        admission: _admissionEdited
+            ? (originalDetails: widget.place.extraDetails, values: _admission.values)
+            : null,
       );
 
       // 3. Eliminar desafíos de visita descartados
@@ -1433,6 +1461,43 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
                   // Sección: Información Básica
                   _buildBasicInfoSection(),
                   const SizedBox(height: 18),
+                  if (_admissionAvailable) ...[
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            AdmissionFields(
+                              key: ObjectKey(_admission),
+                              draft: _admission,
+                              enabled: !_saving,
+                              error: _admissionError,
+                              onChanged: () => setState(() {
+                                _admissionEdited = true;
+                                _admissionError = null;
+                              }),
+                            ),
+                            if (_admission.type != null)
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton(
+                                  onPressed: _saving
+                                      ? null
+                                      : () => setState(() {
+                                          _admission = PlaceAdmissionDraft(const {});
+                                          _admissionEdited = true;
+                                          _admissionError = null;
+                                        }),
+                                  child: const Text('Quitar datos de entrada'),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                  ],
 
                   // Sección: Validaciones de Visita (incluye Foto y Desafíos AR múltiples)
                   _buildVisitValidationsSection(),

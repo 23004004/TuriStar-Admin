@@ -12,6 +12,63 @@ import 'package:turistar_admin/screens/place_editor_screen.dart';
 import 'package:turistar_admin/screens/places_screen.dart';
 
 void main() {
+  test('el tarifario conserva las demás propiedades y protege ediciones concurrentes', () async {
+    final requests = <http.Request>[];
+    final client = SupabaseClient(
+      'https://example.supabase.co',
+      'test-key',
+      authOptions: const AuthClientOptions(autoRefreshToken: false),
+      httpClient: MockClient((request) async {
+        requests.add(request);
+        return http.Response(
+          requests.length == 1 ? '[{"id":"place"}]' : '[]',
+          200,
+          headers: {'content-type': 'application/json'},
+          request: request,
+        );
+      }),
+    );
+    addTearDown(client.dispose);
+    const original = {
+      'schema_version': 1,
+      'values': {
+        'visita.duracion_minutos': 45,
+        'acceso.indicaciones': 'Entrada, frente al parque',
+        'visita.tarifa_tipo': 'gratuita',
+      },
+    };
+    Future<void> save() => SupabasePlacesRepository(client).updatePlace(
+      id: 'place',
+      name: 'Parque Berlin',
+      categoryId: 2,
+      requiresGpsVerification: false,
+      requiresQrVerification: false,
+      requiresPhotoVerification: false,
+      requiresNfcVerification: false,
+      admission: (
+        originalDetails: original,
+        values: const {
+          'visita.tarifa_tipo': 'de_pago',
+          'visita.tarifario': {
+            'version': 1,
+            'general': {'GTQ': 20},
+          },
+        },
+      ),
+    );
+    await save();
+    expect(requests.single.url.queryParameters['detalles_extra'], 'eq.${jsonEncode(original)}');
+    final updated = jsonDecode(requests.single.body)['detalles_extra'];
+    expect(updated['values']['visita.duracion_minutos'], 45);
+    expect(updated['values']['acceso.indicaciones'], 'Entrada, frente al parque');
+    expect(updated['values']['visita.tarifa_tipo'], 'de_pago');
+    expect(updated['values']['visita.tarifario']['general'], {'GTQ': 20});
+
+    await expectLater(save(), throwsStateError);
+    expect(requests.last.url.queryParameters['detalles_extra'], 'eq.${jsonEncode(updated)}');
+    expect(jsonDecode(requests.last.body).containsKey('detalles_extra'), isFalse);
+  });
+
   test('un rechazo al reemplazar la imagen se propaga sin borrar referencias', () async {
     final requests = <http.Request>[];
     final client = SupabaseClient(
@@ -500,6 +557,7 @@ class _FakePlacesRepository implements PlacesRepository {
     String? badgeIcon,
     String? badgeTitle,
     List<PlaceImage>? images,
+    AdmissionUpdate? admission,
   }) async {
     updatedName = name;
     updatedCategoryId = categoryId;

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:turistar_admin/data/organizer_review_repository.dart';
+import 'package:turistar_admin/widgets/organizer_review_quota_settings.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -78,6 +80,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         _section('Clasificación', const [Text('De 1 a 3 tipos por propuesta')]),
         if (widget.showAudit) ...[
+          _section('Revisiones de excursiones', [
+            OrganizerReviewQuotaSettings(
+              repository: OrganizerReviewRepository(widget.client),
+            ),
+          ]),
           const SizedBox(height: 16),
           Text(
             'Registro de cambios',

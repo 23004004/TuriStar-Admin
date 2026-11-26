@@ -202,7 +202,7 @@ class _AttributesScreenState extends State<AttributesScreen> {
                           const SizedBox(height: 8),
                           Text(entry.description!),
                         ],
-                        if (_admin) ...[
+                        if (_admin && entry.dataType != 'tarifario') ...[
                           const SizedBox(height: 12),
                           Wrap(
                             spacing: 8,
