@@ -1698,6 +1698,7 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
             // Categoría
             DropdownButtonFormField<int>(
               initialValue: _selectedCategoryId,
+              isExpanded: true,
               decoration: const InputDecoration(
                 labelText: 'Categoría *',
                 prefixIcon: Icon(Icons.category_outlined),
@@ -1706,7 +1707,10 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
                 for (final category in _categories ?? <PlaceCategory>[])
                   DropdownMenuItem<int>(
                     value: category.id,
-                    child: Text(category.name),
+                    child: Text(
+                      category.name,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
               ],
               onChanged: (val) => setState(() => _selectedCategoryId = val),
@@ -2149,9 +2153,11 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
               children: [
                 const Icon(Icons.view_in_ar_rounded, color: Colors.deepOrange),
                 const SizedBox(width: 8),
-                Text(
-                  'Marcadores AR y Audioguías (Puntos AR)',
-                  style: Theme.of(context).textTheme.titleMedium,
+                Expanded(
+                  child: Text(
+                    'Marcadores AR y Audioguías (Puntos AR)',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
                 ),
               ],
             ),
@@ -2314,9 +2320,11 @@ class _PlaceEditorScreenState extends State<PlaceEditorScreen> {
               children: [
                 const Icon(Icons.military_tech_outlined),
                 const SizedBox(width: 8),
-                Text(
-                  'Insignia de visita (Recompensa)',
-                  style: Theme.of(context).textTheme.titleMedium,
+                Expanded(
+                  child: Text(
+                    'Insignia de visita (Recompensa)',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
                 ),
               ],
             ),
