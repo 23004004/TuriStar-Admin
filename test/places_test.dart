@@ -300,6 +300,45 @@ void main() {
     expect(repository.includeHistory, isFalse);
   });
 
+  testWidgets('el editor ajusta una categoría larga y el encabezado AR', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(480, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const longCategory = 'Centro histórico, cultural y patrimonial';
+    final repository = _FakePlacesRepository(
+      extraCategory: const PlaceCategory(id: 3, name: longCategory),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PlaceEditorScreen(
+          place: repository.place,
+          images: const [],
+          repository: repository,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final scrollable = find.byType(Scrollable).first;
+    final category = find.byType(DropdownButtonFormField<int>);
+    await tester.scrollUntilVisible(category, 150, scrollable: scrollable);
+    await tester.tap(category);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(longCategory));
+    await tester.pumpAndSettle();
+    expect(tester.state<FormFieldState<int>>(category).value, 3);
+
+    final arTitle = find.text('Marcadores AR y Audioguías (Puntos AR)');
+    await tester.scrollUntilVisible(arTitle, 200, scrollable: scrollable);
+    await tester.pumpAndSettle();
+    expect(arTitle.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'administrador ve validaciones de visita, abre editor y guarda cambios',
     (tester) async {
@@ -375,6 +414,9 @@ void main() {
 }
 
 class _FakePlacesRepository implements PlacesRepository {
+  _FakePlacesRepository({this.extraCategory});
+
+  final PlaceCategory? extraCategory;
   bool published = true;
   bool? savedPublished;
   String? savedReason;
@@ -459,9 +501,10 @@ class _FakePlacesRepository implements PlacesRepository {
   }
 
   @override
-  Future<List<PlaceCategory>> loadCategories() async => const [
-    PlaceCategory(id: 1, name: 'Categoria de Prueba'),
-    PlaceCategory(id: 2, name: 'Naturaleza'),
+  Future<List<PlaceCategory>> loadCategories() async => [
+    const PlaceCategory(id: 1, name: 'Categoria de Prueba'),
+    const PlaceCategory(id: 2, name: 'Naturaleza'),
+    ?extraCategory,
   ];
 
   @override
