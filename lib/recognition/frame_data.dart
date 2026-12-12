@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 
 /// Tamaño de la imagen cuadrada que recibe el modelo de reconocimiento.
 const int kModelInputSize = 224;
@@ -66,13 +67,25 @@ class FrameData {
       width: image.width,
       height: image.height,
       layout: layout,
-      rotation: rotation,
+      rotation: _effectiveRotation(image, rotation),
       cropFraction: cropFraction,
       planes: [
         for (final p in image.planes)
           PlaneData(p.bytes, p.bytesPerRow, p.bytesPerPixel ?? 1),
       ],
     );
+  }
+
+  /// En iOS el plugin de cámara ya entrega el fotograma derecho (vertical),
+  /// aunque `sensorOrientation` reporte 90°; aplicar esa rotación lo giraba
+  /// 90° en sentido horario. En Android el fotograma llega en la orientación
+  /// del sensor y se conserva la rotación recibida.
+  static int _effectiveRotation(CameraImage image, int rotation) {
+    if (defaultTargetPlatform == TargetPlatform.iOS &&
+        image.height >= image.width) {
+      return 0;
+    }
+    return rotation;
   }
 }
 
